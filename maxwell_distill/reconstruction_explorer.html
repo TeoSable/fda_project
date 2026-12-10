@@ -1,0 +1,311 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Сравнение прогнозов поля Максвелла</title>
+  <style>
+    :root { color: #192838; background: #f4f6f8; font: 15px/1.4 system-ui, sans-serif; }
+    * { box-sizing: border-box; }
+    body { margin: 0 auto; max-width: 1450px; padding: 20px; }
+    h1, h2, h3, p { margin: 0; }
+    h1 { font-size: 1.55rem; }
+    h2 { font-size: 1.05rem; }
+    h3 { font-size: .95rem; }
+    p { margin-top: 5px; }
+    .muted { color: #4c6173; }
+    .controls {
+      margin: 16px 0; display: flex; flex-wrap: wrap; gap: 8px;
+      align-items: center; padding: 10px; background: white;
+      border: 1px solid #d9e2ea; border-radius: 9px;
+    }
+    button {
+      font: inherit; padding: 5px 10px; border: 1px solid #a5b6c6;
+      border-radius: 7px; color: inherit; background: white; cursor: pointer;
+    }
+    button:disabled { cursor: default; color: #657582; background: #e8edf2; }
+    button[aria-pressed="true"] { background: #315575; color: white; border-color: #315575; }
+    button:focus-visible, canvas:focus-visible { outline: 2px solid #315575; outline-offset: 2px; }
+    .segment { display: flex; gap: 3px; margin-right: 8px; }
+    .controls label { min-width: 10.7em; font-variant-numeric: tabular-nums; }
+    .controls input { flex: 1; min-width: 120px; accent-color: #315575; }
+    .field-grid, .bottom-grid, .error-grid { display: grid; gap: 12px; }
+    .field-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+    .bottom-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); margin-top: 12px; }
+    .error-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    article { background: white; border: 1px solid #d9e2ea; border-radius: 9px; padding: 12px; }
+    canvas { display: block; width: 100%; height: auto; aspect-ratio: 1; cursor: crosshair; }
+    .field-grid canvas { max-width: 245px; margin: 8px auto 0; }
+    .error-grid canvas { max-width: 155px; margin: 7px auto 0; }
+    .metrics { min-height: 1.3em; color: #4c6173; font-size: .86rem; }
+    .scale {
+      display: grid; grid-template-columns: auto minmax(50px, 180px) auto; gap: 7px;
+      justify-content: center; align-items: center; margin-top: 8px;
+      font-size: .83rem; color: #425668; font-variant-numeric: tabular-nums;
+    }
+    .swatch {
+      height: 10px; border: 1px solid #ccd5df; border-radius: 3px;
+      background: linear-gradient(90deg, #284c82, #f4f3ed 50%, #a8352d);
+    }
+    .scale-title { text-align: center; font-size: .8rem; color: #4c6173; }
+    #probe-chart svg { display: block; width: 100%; max-height: 225px; }
+    .keys { display: flex; flex-wrap: wrap; gap: 10px; font-size: .82rem; color: #425668; }
+    .keys span::before { content: ""; display: inline-block; margin-right: 4px; width: 17px; border-top: 2px solid; vertical-align: middle; }
+    .keys .target::before { border-color: #18222d; }
+    .keys .teacher::before { border-color: #be6137; border-top-style: dashed; }
+    .keys .student::before { border-color: #315d89; border-top-style: dotted; }
+    @media (max-width: 800px) {
+      .bottom-grid { grid-template-columns: 1fr; }
+    }
+    @media (max-width: 530px) {
+      body { padding: 12px; }
+      .field-grid { grid-template-columns: 1fr; }
+      .field-grid canvas { max-width: 210px; }
+    }
+  </style>
+</head>
+<body>
+  <h1>Сравнение прогнозов поля Максвелла</h1>
+  <p class="muted" id="context"></p>
+  <div class="controls">
+    <div class="segment" aria-label="Компонента поля" role="group">
+      <button type="button" id="component-d" aria-pressed="true">D</button>
+      <button type="button" id="component-hx" aria-pressed="false">Hₓ</button>
+      <button type="button" id="component-hy" aria-pressed="false">Hᵧ</button>
+    </div>
+    <button type="button" id="previous" aria-label="Предыдущий кадр">←</button>
+    <button type="button" id="play">Воспроизвести</button>
+    <button type="button" id="next" aria-label="Следующий кадр">→</button>
+    <label for="frame" id="progress"></label>
+    <input id="frame" type="range" min="0" step="1">
+  </div>
+  <div class="field-grid">
+    <article>
+      <h2>Эталон</h2><p class="metrics">Численное решение Максвелла</p>
+      <canvas id="map-target" width="288" height="288" tabindex="0" aria-label="Карта эталонного поля"></canvas>
+    </article>
+    <article>
+      <h2>Нейросеть</h2><p class="metrics" id="teacher-error"></p>
+      <canvas id="map-teacher" width="288" height="288" tabindex="0" aria-label="Карта прогноза нейросети"></canvas>
+    </article>
+    <article>
+      <h2>Графовая модель</h2><p class="metrics" id="student-error"></p>
+      <canvas id="map-student" width="288" height="288" tabindex="0" aria-label="Карта прогноза графа"></canvas>
+    </article>
+  </div>
+  <div class="scale">
+    <span id="field-min"></span><span class="swatch"></span><span id="field-max"></span>
+  </div>
+  <p class="scale-title">Одна шкала поля для трёх карт и всех кадров выбранной компоненты</p>
+  <div class="bottom-grid">
+    <article>
+      <h2>Прогноз минус эталон</h2>
+      <div class="error-grid">
+        <div>
+          <h3>Нейросеть</h3>
+          <canvas id="residual-teacher" width="180" height="180" tabindex="0" aria-label="Карта ошибки нейросети"></canvas>
+        </div>
+        <div>
+          <h3>Графовая модель</h3>
+          <canvas id="residual-student" width="180" height="180" tabindex="0" aria-label="Карта ошибки графа"></canvas>
+        </div>
+      </div>
+      <div class="scale">
+        <span id="error-min"></span><span class="swatch"></span><span id="error-max"></span>
+      </div>
+      <p class="scale-title">Общая шкала разностей для всех кадров</p>
+    </article>
+    <article>
+      <h2 id="probe-heading"></h2>
+      <p class="muted">Выберите ячейку на любой карте. После выбора работают и стрелки.</p>
+      <div class="keys">
+        <span class="target">Эталон</span><span class="teacher">Нейросеть</span><span class="student">Графовая модель</span>
+      </div>
+      <div id="probe-chart"></div>
+    </article>
+  </div>
+  <script type="application/json" id="field-data">__FIELD_DATA__</script>
+  <script>
+    "use strict";
+    const get = id => document.getElementById(id);
+    const data = JSON.parse(get("field-data").textContent);
+    const slider = get("frame");
+    const keys = ["target", "teacher", "student"];
+    const names = ["D", "Hₓ", "Hᵧ"];
+    const componentButtons = ["component-d", "component-hx", "component-hy"];
+    const [nx, ny] = data.grid;
+    const last = data.times.length - 1;
+    const raster = document.createElement("canvas");
+    raster.width = nx;
+    raster.height = ny;
+    const rasterContext = raster.getContext("2d");
+    const neutral = [244, 243, 237];
+    const negative = [40, 76, 130];
+    const positive = [168, 53, 45];
+    const namesByTerm = {
+      "dielectric": "диэлектрическая поправка",
+      "ohmic:unweighted": "омический член −σD",
+      "ohmic": "омический член −σD/ε",
+    };
+    let index = last;
+    let component = 0;
+    let probe = data.probe.slice();
+    let playback = null;
+
+    function drawMap(canvas, field, limit) {
+      const pixels = rasterContext.createImageData(nx, ny);
+      for (let y = 0; y < ny; y++) {
+        for (let x = 0; x < nx; x++) {
+          const ratio = Math.max(-1, Math.min(1, field[x][y] / (limit || 1)));
+          const end = ratio < 0 ? negative : positive;
+          const offset = 4 * ((ny - 1 - y) * nx + x);
+          for (let channel = 0; channel < 3; channel++) {
+            pixels.data[offset + channel] = neutral[channel]
+              + Math.abs(ratio) * (end[channel] - neutral[channel]);
+          }
+          pixels.data[offset + 3] = 255;
+        }
+      }
+      rasterContext.putImageData(pixels, 0, 0);
+      const context = canvas.getContext("2d");
+      context.imageSmoothingEnabled = false;
+      context.drawImage(raster, 0, 0, canvas.width, canvas.height);
+      const dx = canvas.width / nx, dy = canvas.height / ny;
+      const x = probe[0] * dx + 1, y = (ny - 1 - probe[1]) * dy + 1;
+      for (const [color, width] of [["#ffffff", 3], ["#18222d", 1.3]]) {
+        context.strokeStyle = color;
+        context.lineWidth = width;
+        context.strokeRect(x, y, dx - 2, dy - 2);
+      }
+    }
+
+    function svgElement(tag, attrs, text) {
+      const element = document.createElementNS("http://www.w3.org/2000/svg", tag);
+      for (const [key, value] of Object.entries(attrs)) element.setAttribute(key, value);
+      if (text !== undefined) element.textContent = text;
+      return element;
+    }
+
+    function drawProbe() {
+      const curves = keys.map(key => data.series[key].map(frame => frame[component][probe[0]][probe[1]]));
+      const values = curves.flat();
+      const low = Math.min(...values), high = Math.max(...values);
+      const margin = (high - low) * 0.12 || 0.01;
+      const xAt = time => 55 + 502 * time / data.times[last];
+      const yAt = value => 160 - 137 * (value - low + margin) / (high - low + 2 * margin);
+      const svg = svgElement("svg", {
+        viewBox: "0 0 576 193", role: "img", "aria-label": "Поле по времени в выбранной ячейке",
+      });
+      for (const value of [low, (low + high) / 2, high]) {
+        const y = yAt(value);
+        svg.append(svgElement("line", {x1: 55, x2: 557, y1: y, y2: y, stroke: "#dce3ea"}));
+        svg.append(svgElement("text", {x: 48, y: y + 4, "text-anchor": "end", "font-size": 12},
+          value.toFixed(3)));
+      }
+      const cursor = xAt(data.times[index]);
+      svg.append(svgElement("line", {
+        x1: cursor, x2: cursor, y1: 18, y2: 166, stroke: "#8c9ba7", "stroke-dasharray": "3 3",
+      }));
+      for (const [i, [color, dash]] of [["#18222d", ""], ["#be6137", "8 5"], ["#315d89", "2 4"]].entries()) {
+        const points = curves[i].map((value, j) => `${xAt(data.times[j])},${yAt(value)}`).join(" ");
+        svg.append(svgElement("polyline", {
+          points, fill: "none", stroke: color, "stroke-width": 2.2, "stroke-dasharray": dash,
+        }));
+        svg.append(svgElement("circle", {cx: cursor, cy: yAt(curves[i][index]), r: 2.8, fill: color}));
+      }
+      svg.append(svgElement("text", {x: 55, y: 185, "font-size": 12}, "0"));
+      svg.append(svgElement("text", {x: 557, y: 185, "text-anchor": "end", "font-size": 12},
+        `Время ${data.times[last].toFixed(3)}`));
+      get("probe-chart").replaceChildren(svg);
+    }
+
+    function setScale(prefix, limit) {
+      const text = limit.toPrecision(3);
+      get(prefix + "-min").textContent = `−${text}`;
+      get(prefix + "-max").textContent = `+${text}`;
+    }
+
+    function render() {
+      slider.value = index;
+      get("progress").textContent = `Кадр ${index} / ${last} · t = ${data.times[index].toFixed(3)}`;
+      get("previous").disabled = index === 0;
+      get("next").disabled = index === last;
+      const reference = data.series.target[index][component];
+      for (const key of keys) {
+        const field = data.series[key][index][component];
+        drawMap(get("map-" + key), field, data.fieldLimits[component]);
+        if (key === "target") continue;
+        const difference = field.map((row, x) => row.map((value, y) => value - reference[x][y]));
+        drawMap(get("residual-" + key), difference, data.errorLimits[component]);
+        const error = data.frameErrors[key][index][component];
+        get(key + "-error").textContent = error === null ? "Нулевая норма эталона" :
+          `Относительная ошибка L₂ ${error.toFixed(3)}%`;
+      }
+      setScale("field", data.fieldLimits[component]);
+      setScale("error", data.errorLimits[component]);
+      get("probe-heading").textContent = `${names[component]} в ячейке (${probe.join(", ")})`;
+      drawProbe();
+    }
+
+    function stopPlayback() {
+      clearInterval(playback);
+      playback = null;
+      get("play").textContent = "Воспроизвести";
+    }
+
+    function changeFrame(value) {
+      index = Math.max(0, Math.min(last, value));
+      render();
+    }
+
+    function setProbe(x, y) {
+      probe = [Math.max(0, Math.min(nx - 1, x)), Math.max(0, Math.min(ny - 1, y))];
+      render();
+    }
+
+    slider.max = last;
+    slider.addEventListener("input", () => { stopPlayback(); changeFrame(+slider.value); });
+    componentButtons.forEach((id, i) => {
+      get(id).addEventListener("click", () => {
+        component = i;
+        componentButtons.forEach((name, j) => get(name).setAttribute("aria-pressed", i === j));
+        render();
+      });
+    });
+    for (const [id, offset] of [["previous", -1], ["next", 1]]) {
+      get(id).addEventListener("click", () => { stopPlayback(); changeFrame(index + offset); });
+    }
+    get("play").addEventListener("click", () => {
+      if (playback !== null) { stopPlayback(); return; }
+      if (index === last) changeFrame(0);
+      get("play").textContent = "Пауза";
+      playback = setInterval(() => {
+        changeFrame(index + 1);
+        if (index === last) stopPlayback();
+      }, 600);
+    });
+    const mapIds = keys.map(key => "map-" + key).concat(["residual-teacher", "residual-student"]);
+    const moves = {ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, 1], ArrowDown: [0, -1]};
+    for (const id of mapIds) {
+      const canvas = get(id);
+      canvas.addEventListener("click", event => {
+        const box = canvas.getBoundingClientRect();
+        const x = Math.floor(nx * (event.clientX - box.left) / box.width);
+        const y = ny - 1 - Math.floor(ny * (event.clientY - box.top) / box.height);
+        setProbe(x, y);
+      });
+      canvas.addEventListener("keydown", event => {
+        const move = moves[event.key];
+        if (!move) return;
+        event.preventDefault();
+        setProbe(probe[0] + move[0], probe[1] + move[1]);
+      });
+    }
+    const terms = data.terms.map(term => namesByTerm[term] || term).join(", ");
+    const teacherLabel = data.teacher === "cnn_material" ? "CNN с признаками среды" : data.teacher;
+    get("context").textContent = `Проводящее включение · один общий начальный кадр · ${teacherLabel}. `
+      + `Ветви DAG: ${terms}.`;
+    render();
+  </script>
+</body>
+</html>

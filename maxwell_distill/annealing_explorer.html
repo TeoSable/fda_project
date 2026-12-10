@@ -1,0 +1,223 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Отжиг вычислительных графов Максвелла</title>
+  <style>
+    :root {
+      color: #192838;
+      background: #f4f6f8;
+      font: 15px/1.45 system-ui, sans-serif;
+    }
+    body { margin: 0 auto; max-width: 1600px; padding: 20px; }
+    h1, h2, p { margin: 0; }
+    h1 { font-size: 1.55rem; }
+    h2 { font-size: 1rem; }
+    p { margin: 6px 0; }
+    .muted { color: #4c6173; }
+    .controls { display: flex; gap: 9px; align-items: center; flex-wrap: wrap; margin: 14px 0; }
+    .controls input { flex: 1; min-width: 145px; accent-color: #315575; }
+    button {
+      font: inherit;
+      padding: 5px 11px;
+      border: 1px solid #a5b6c6;
+      border-radius: 7px;
+      color: inherit;
+      background: white;
+      cursor: pointer;
+    }
+    button:disabled { cursor: default; color: #657582; background: #e8edf2; }
+    #decision { font-weight: 650; }
+    #decision.accepted { color: #216043; }
+    #decision.rejected { color: #913f29; }
+    .legend { font-size: .87rem; margin-bottom: 10px; }
+    .key { display: inline-block; color: #763917; background: #ffebd8; padding: 1px 5px; border-radius: 4px; }
+    .graphs { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+    .graphs.expanded { grid-template-columns: 1fr; }
+    article { background: white; border: 1px solid #d9e2ea; border-radius: 9px; padding: 12px; }
+    article p { font-size: .86rem; }
+    article svg { display: block; width: 100%; height: auto; }
+    .graph svg { height: 290px; }
+    .graphs.expanded .graph svg { height: auto; max-height: 490px; }
+    .formula { min-height: 1.3em; color: #3c546c; overflow-wrap: anywhere; }
+    .probe { margin-top: 12px; }
+    .probe svg { height: 135px; }
+    @media (max-width: 720px) {
+      body { padding: 12px; }
+      .graphs { grid-template-columns: 1fr; }
+    }
+  </style>
+</head>
+<body>
+  <h1>Отжиг вычислительных графов Максвелла</h1>
+  <p class="muted" id="context"></p>
+  <div class="controls">
+    <button id="previous" type="button" aria-label="Предыдущий шаг">←</button>
+    <button id="play" type="button">Воспроизвести</button>
+    <button id="next" type="button" aria-label="Следующий шаг">→</button>
+    <label id="progress" for="step">Шаг 0</label>
+    <input id="step" type="range" min="0" value="0">
+    <button id="zoom" type="button" aria-pressed="false">Крупнее</button>
+  </div>
+  <p id="decision" aria-live="polite"></p>
+  <p class="muted legend">
+    <span class="key">Оранжевые узлы</span> показывают подвыражения, затронутые правкой.
+    Стрелки идут от входов к остаткам уравнений.
+    q = 1/ε, a и b — коэффициенты Ампера и Фарадея.
+  </p>
+  <div class="graphs" id="graphs">
+    <article>
+      <h2>Предложенный DAG</h2>
+      <p class="formula" id="proposed-form"></p>
+      <div class="graph" id="proposed-dag"></div>
+    </article>
+    <article>
+      <h2>Состояние цепи после решения</h2>
+      <p class="formula" id="state-form"></p>
+      <div class="graph" id="state-dag"></div>
+    </article>
+  </div>
+  <article class="probe">
+    <h2 id="probe-heading"></h2>
+    <p>Чёрная линия — эталон. Оранжевая — предложение. Синяя пунктирная — состояние цепи.</p>
+    <div id="probe-plot"></div>
+  </article>
+  <script type="application/json" id="trace-data">__TRACE_DATA__</script>
+  <script>
+    "use strict";
+    const get = id => document.getElementById(id);
+    const data = JSON.parse(get("trace-data").textContent);
+    const slider = get("step");
+    const lastStep = data.trace.length - 1;
+    const editNames = {insert: "Вставка", remove: "Удаление", rewrite: "Переписывание"};
+    const branchNames = {
+      ampere: "связь Ампера", dielectric: "диэлектрическая поправка",
+      ohmic: "омический член", diffusion_d: "диффузия D", diffusion_h: "диффузия H",
+    };
+    const graphNames = {
+      "ampere:inside": "C(qH)", "ampere:outside": "qC(H)",
+      "dielectric": "R((q−1)D)", "dielectric:outside": "(q−1)R(D)",
+      "dielectric:split": "(q−1)R(D) + D R(q−1)",
+      "dielectric:square": "R((q²−1)D)",
+      "dielectric:outside-square": "(q²−1)R(D)",
+      "dielectric:split-square": "(q²−1)R(D) + D R(q²−1)",
+      "ohmic": "−σqD", "ohmic:unweighted": "−σD", "ohmic:square": "−σq²D",
+      "diffusion_d": "A(D)", "diffusion_d:inside": "A(qD)",
+      "diffusion_d:outside": "qA(D)", "diffusion_h": "A(H)",
+      "diffusion_h:inside": "A(qH)", "diffusion_h:outside": "qA(H)",
+    };
+    let playback = null;
+
+    function svgElement(tag, attrs, text) {
+      const element = document.createElementNS("http://www.w3.org/2000/svg", tag);
+      for (const [key, value] of Object.entries(attrs)) {
+        element.setAttribute(key, value);
+      }
+      if (text !== undefined) element.textContent = text;
+      return element;
+    }
+
+    function drawDag(host, graph, opposite) {
+      host.innerHTML = graph.svg;
+      const matching = new Set(opposite.keys);
+      for (const item of host.querySelectorAll("[data-key]")) {
+        const {key, parent} = item.dataset;
+        if (!matching.has(+key) || (parent !== undefined && !matching.has(+parent))) {
+          item.classList.add("changed");
+        }
+      }
+    }
+
+    function drawProbe(proposal, state) {
+      const svg = svgElement("svg", {
+        viewBox: "0 0 760 145", role: "img", "aria-label": "Прогноз поля D по времени",
+      });
+      const values = [...data.target, ...proposal.probe, ...state.probe];
+      const low = Math.min(...values), high = Math.max(...values);
+      const yAt = value => 113 - (value - low) * 94 / (high - low || 1);
+      const xAt = index => 58 + 674 * index / (data.times.length - 1);
+      for (const value of [low, (low + high) / 2, high]) {
+        const y = yAt(value);
+        svg.append(svgElement("line", {x1: 58, x2: 732, y1: y, y2: y, stroke: "#dce3ea"}));
+        svg.append(svgElement("text", {x: 49, y: y + 4, "text-anchor": "end", "font-size": 12},
+          value.toFixed(2)));
+      }
+      for (const [series, color, dash] of [
+        [data.target, "#17212a", ""], [proposal.probe, "#bd643e", ""],
+        [state.probe, "#315575", "5 4"],
+      ]) {
+        const points = series.map((value, index) => `${xAt(index)},${yAt(value)}`).join(" ");
+        svg.append(svgElement("polyline", {
+          points, fill: "none", stroke: color, "stroke-width": 2.2, "stroke-dasharray": dash,
+        }));
+      }
+      svg.append(svgElement("text", {x: 58, y: 136, "font-size": 12}, "0"));
+      svg.append(svgElement("text", {x: 732, y: 136, "text-anchor": "end", "font-size": 12},
+        `Время ${data.times.at(-1).toFixed(3)}`));
+      get("probe-plot").replaceChildren(svg);
+    }
+
+    function description(graph) {
+      const terms = graph.terms.map(term => graphNames[term]).join(", ");
+      return `${terms || "Вакуумный Максвелл"}  |  J = ${graph.score.toFixed(6)}`
+        + `  |  ошибка траектории ${graph.error.toFixed(3)}%`;
+    }
+
+    function showStep(index) {
+      slider.value = index;
+      const frame = data.trace[index];
+      const proposal = data.graphs[frame.proposal];
+      const state = data.graphs[frame.state];
+      const previous = data.graphs[frame.previous];
+      get("progress").textContent = `Шаг ${index} из ${lastStep}`;
+      get("previous").disabled = index === 0;
+      get("next").disabled = index === lastStep;
+      const status = get("decision");
+      status.className = !index ? "" : (frame.accepted ? "accepted" : "rejected");
+      const decision = frame.accepted ? "Принято" : "Отклонено";
+      status.textContent = !index ? "Начальное состояние цепи" :
+        `${editNames[frame.edit]} · ${branchNames[frame.branch]} · ${decision}`
+        + ` · температура ${frame.temperature.toPrecision(3)}`;
+      get("proposed-form").textContent = description(proposal);
+      get("state-form").textContent = description(state);
+      drawDag(get("proposed-dag"), proposal, previous);
+      drawDag(get("state-dag"), state, frame.accepted ? previous : proposal);
+      drawProbe(proposal, state);
+    }
+
+    function stopPlayback() {
+      clearInterval(playback);
+      playback = null;
+      get("play").textContent = "Воспроизвести";
+    }
+
+    slider.max = lastStep;
+    slider.addEventListener("input", () => { stopPlayback(); showStep(+slider.value); });
+    for (const [id, offset] of [["previous", -1], ["next", 1]]) {
+      get(id).addEventListener("click", () => {
+        stopPlayback();
+        showStep(+slider.value + offset);
+      });
+    }
+    get("play").addEventListener("click", () => {
+      if (playback !== null) { stopPlayback(); return; }
+      if (+slider.value === lastStep) showStep(0);
+      get("play").textContent = "Пауза";
+      playback = setInterval(() => {
+        showStep(+slider.value + 1);
+        if (+slider.value === lastStep) stopPlayback();
+      }, 900);
+    });
+    get("zoom").addEventListener("click", () => {
+      const enlarged = get("graphs").classList.toggle("expanded");
+      get("zoom").setAttribute("aria-pressed", enlarged);
+      get("zoom").textContent = enlarged ? "Рядом" : "Крупнее";
+    });
+    get("context").textContent = "Чистая калибровка · дистилляция с интервенциями · "
+      + `цепь ${data.chain + 1} · seed ${data.seed}`;
+    get("probe-heading").textContent = `Поле D в ячейке (${data.probe.join(", ")})`;
+    showStep(0);
+  </script>
+</body>
+</html>

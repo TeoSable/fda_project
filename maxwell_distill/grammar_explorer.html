@@ -1,0 +1,294 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Грамматика графов Максвелла</title>
+  <style>
+    :root { color: #192838; background: #f4f6f8; font: 15px/1.45 system-ui, sans-serif; }
+    * { box-sizing: border-box; }
+    body { margin: auto; max-width: 1500px; padding: 20px; }
+    h1 { margin: 0 0 5px; font-size: 1.5rem; }
+    p { margin: 6px 0 12px; }
+    .muted { color: #475f74; }
+    form { margin: 0; }
+    .toolbar, .variant-number { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+    .toolbar { margin: 0 0 14px; }
+    button, select, input { font: inherit; color: inherit; }
+    button {
+      padding: 5px 9px; border: 1px solid #adbfce;
+      border-radius: 6px; background: white; cursor: pointer;
+    }
+    button:disabled { cursor: default; opacity: .55; }
+    input[type="number"] { width: 6em; padding: 4px; border: 1px solid #adbfce; border-radius: 5px; }
+    input[type="range"], input[type="checkbox"] { accent-color: #315575; }
+    .controls {
+      display: grid; grid-template-columns: repeat(auto-fit, minmax(185px, 1fr));
+      gap: 8px; margin: 0 0 12px;
+    }
+    .slot {
+      padding: 8px; background: var(--tone, #edf2f6);
+      border: 1px solid var(--accent, #a2b5c6); border-radius: 8px;
+    }
+    .slot.off { background: white; border-style: dashed; }
+    .slot-title { display: flex; align-items: flex-start; gap: 5px; min-height: 2.8em; font-size: .85rem; }
+    .slot-title input { margin-top: 4px; flex: none; }
+    select {
+      width: 100%; padding: 4px; border: 1px solid #a7b8c9;
+      border-radius: 5px; background: white; font-size: .88rem;
+    }
+    select:disabled { background: #edf1f4; }
+    .graph-card { background: white; border: 1px solid #d5dfe8; border-radius: 9px; }
+    .graph-bar { display: flex; justify-content: space-between; flex-wrap: wrap; gap: 7px; padding: 9px 12px; border-bottom: 1px solid #e3eaf0; }
+    .graph-bar label { display: flex; align-items: center; gap: 6px; }
+    .graph-scroll { overflow: auto; }
+    svg { display: block; margin: auto; font: 14px system-ui, sans-serif; }
+    details { margin-top: 14px; }
+    summary { cursor: pointer; font-weight: 600; }
+    .catalog-scroll { max-height: 400px; overflow: auto; margin-top: 8px; border: 1px solid #d5dfe8; }
+    table { width: 100%; border-collapse: collapse; background: white; font-size: .84rem; }
+    th, td { text-align: left; padding: 5px 8px; border-bottom: 1px solid #e3eaf0; white-space: nowrap; }
+    th { position: sticky; top: 0; background: #eaf0f5; }
+    tr.selected { background: #e2eef8; }
+    @media (max-width: 620px) { body { padding: 10px; } }
+  </style>
+</head>
+<body>
+  <h1>Грамматика графов Максвелла</h1>
+  <p class="muted">Каждая комбинация переключателей задаёт один допустимый DAG.
+    Цвет показывает принадлежность к ветви, нейтральные узлы общие или обязательные.</p>
+  <div id="slots" class="controls" aria-label="Ветви и формы"></div>
+  <div class="toolbar">
+    <form id="jump" class="variant-number">
+      <label for="variant">Вариант</label>
+      <input id="variant" type="number" min="1" required>
+      <span id="total"></span>
+      <button type="submit">Перейти</button>
+    </form>
+    <button type="button" id="previous" aria-label="Предыдущий вариант">←</button>
+    <button type="button" id="next" aria-label="Следующий вариант">→</button>
+    <button type="button" id="largest">Максимальный DAG</button>
+    <button type="button" id="vacuum">Вакуумный DAG</button>
+  </div>
+  <section class="graph-card" aria-label="Вычислительный граф">
+    <div class="graph-bar">
+      <strong id="stats" aria-live="polite"></strong>
+      <label for="zoom">Масштаб <input type="range" id="zoom" min="55" max="165" value="105"></label>
+    </div>
+    <div class="graph-scroll" id="dag"></div>
+  </section>
+  <p class="muted">q = 1/ε, C — ротор H, R(F) = (−∂ᵧF, ∂ₓF), A — лапласиан / 100.
+    Фарадей присутствует во всех вариантах.</p>
+  <details id="catalog">
+    <summary id="catalog-title">Каталог вариантов</summary>
+    <div class="catalog-scroll">
+      <table>
+        <thead id="catalog-head"></thead>
+        <tbody id="catalog-body"></tbody>
+      </table>
+    </div>
+  </details>
+  <script type="application/json" id="grammar-data">__GRAMMAR_DATA__</script>
+  <script>
+    "use strict";
+    const get = id => document.getElementById(id);
+    const {slots, expressions, variants, largest} = JSON.parse(get("grammar-data").textContent);
+    const variantByChoice = new Map(variants.map(([choice], i) => [choice.join(","), i]));
+    const remembered = slots.map(() => 1);
+    const controls = [];
+    let selected = largest;
+    let catalogRows = [];
+
+    function element(tag, text) {
+      const item = document.createElement(tag);
+      if (text !== undefined) item.textContent = text;
+      return item;
+    }
+
+    function svgElement(tag, attrs, text) {
+      const item = document.createElementNS("http://www.w3.org/2000/svg", tag);
+      for (const [name, value] of Object.entries(attrs)) item.setAttribute(name, value);
+      if (text !== undefined) item.textContent = text;
+      return item;
+    }
+
+    function selectForm(slot, form) {
+      const choice = variants[selected][0].slice();
+      choice[slot] = form;
+      show(variantByChoice.get(choice.join(",")));
+    }
+
+    function makeControls() {
+      slots.forEach((slot, i) => {
+        const card = element("div");
+        card.className = "slot";
+        if (slot.palette) {
+          card.style.setProperty("--accent", slot.palette[0]);
+          card.style.setProperty("--tone", slot.palette[1]);
+        }
+        const label = element("label");
+        label.className = "slot-title";
+        const title = element("span", slot.label);
+        const select = element("select");
+        select.setAttribute("aria-label", slot.label + ", форма");
+        const toggle = slot.optional ? element("input") : null;
+        if (toggle) {
+          toggle.type = "checkbox";
+          label.append(toggle);
+          toggle.addEventListener("change", () => selectForm(i, toggle.checked ? remembered[i] : 0));
+        } else {
+          label.htmlFor = "ampere-form";
+          select.id = label.htmlFor;
+        }
+        label.append(title);
+        slot.forms.forEach((form, index) => {
+          if (slot.optional && index === 0) return;
+          const option = element("option", form);
+          option.value = index;
+          select.append(option);
+        });
+        select.addEventListener("change", () => selectForm(i, +select.value));
+        card.append(label, select);
+        get("slots").append(card);
+        controls.push({card, toggle, select});
+      });
+    }
+
+    function layout(refs) {
+      const layers = [];
+      const nodes = new Map();
+      const sinks = [];
+      for (const [key, group] of refs) {
+        const [label, parents, sink] = expressions[key];
+        const depth = parents.length ? 1 + Math.max(...parents.map(id => nodes.get(id).depth)) : 0;
+        const node = {label, parents, sink, depth, group};
+        nodes.set(key, node);
+        (layers[depth] ??= []).push(node);
+        if (sink) sinks.push(node);
+      }
+      const width = 98 + (layers.length - 1) * 85;
+      const height = Math.max(260, 33 * Math.max(...layers.map(layer => layer.length)) + 30);
+      layers.forEach((layer, depth) => layer.forEach((node, i) => {
+        node.x = 49 + depth * 85;
+        node.y = height * (i + 1) / (layer.length + 1);
+      }));
+      sinks.forEach((node, i) => {
+        node.x = width - 49;
+        node.y = height * (i + 1) / (sinks.length + 1);
+        const residual = nodes.get(node.parents[0]);
+        residual.x = node.x - 85;
+        residual.y = node.y;
+      });
+      return {nodes, width, height};
+    }
+
+    function palette(group) {
+      return group ? slots[group - 1].palette : null;
+    }
+
+    function drawGraph(refs) {
+      const {nodes, width, height} = layout(refs);
+      const scale = +get("zoom").value / 100;
+      const svg = svgElement("svg", {
+        viewBox: `0 0 ${width} ${height}`, width: width * scale,
+        height: height * scale, role: "img", "aria-label": "Узлы и рёбра графа",
+      });
+      let edges = 0;
+      for (const child of nodes.values()) {
+        for (const key of child.parents) {
+          const parent = nodes.get(key);
+          const start = parent.x + 32, end = child.x - 34;
+          const bend = (end + start) / 2;
+          const group = parent.group && child.group && parent.group !== child.group
+            ? 0 : parent.group || child.group;
+          const stroke = palette(group)?.[0] ?? "#8ea7ba";
+          const path = `M${start},${parent.y} C${bend},${parent.y} ${bend},${child.y} ${end},${child.y}`;
+          const arrow = `${end},${child.y} ${end - 4},${child.y - 2.7} ${end - 4},${child.y + 2.7}`;
+          svg.append(svgElement("path", {d: path, fill: "none", stroke}));
+          svg.append(svgElement("polygon", {points: arrow, fill: stroke}));
+          edges++;
+        }
+      }
+      for (const node of nodes.values()) {
+        const [stroke, fill] = palette(node.group) ?? ["#a5b6c6", node.sink ? "#dcebf7" : "#f4f7f9"];
+        const part = svgElement("g", {"data-group": node.group});
+        part.append(svgElement("rect", {
+          x: node.x - 32, y: node.y - 12, width: 64, height: 24, rx: 5, fill, stroke,
+        }));
+        part.append(svgElement("text", {
+          x: node.x, y: node.y, "text-anchor": "middle", "dominant-baseline": "central", fill: "#192838",
+        }, node.label));
+        if (node.group) part.append(svgElement("title", {}, slots[node.group - 1].label));
+        svg.append(part);
+      }
+      get("dag").replaceChildren(svg);
+      get("stats").textContent = `Вариант ${selected + 1} · Узлы ${nodes.size} · Рёбра ${edges}`;
+    }
+
+    function show(index) {
+      if (!Number.isInteger(index) || index < 0 || index >= variants.length) return;
+      if (catalogRows[selected]) catalogRows[selected].classList.remove("selected");
+      selected = index;
+      if (catalogRows[index]) catalogRows[index].classList.add("selected");
+      const [choice, refs] = variants[index];
+      controls.forEach(({card, toggle, select}, i) => {
+        const form = choice[i];
+        if (toggle) {
+          toggle.checked = form !== 0;
+          select.disabled = !toggle.checked;
+          card.classList.toggle("off", !toggle.checked);
+          if (form) remembered[i] = form;
+        }
+        select.value = toggle && !form ? remembered[i] : form;
+      });
+      get("variant").value = index + 1;
+      get("previous").disabled = index === 0;
+      get("next").disabled = index === variants.length - 1;
+      drawGraph(refs);
+    }
+
+    function populateCatalog() {
+      if (!get("catalog").open || catalogRows.length) return;
+      const heading = element("tr");
+      for (const label of ["Вариант", ...slots.map(slot => slot.label), "Узлы"]) {
+        heading.append(element("th", label));
+      }
+      get("catalog-head").append(heading);
+      const fragment = document.createDocumentFragment();
+      catalogRows = variants.map(([choice, refs], i) => {
+        const row = element("tr");
+        const cell = element("td");
+        const button = element("button", String(i + 1));
+        button.type = "button";
+        button.addEventListener("click", () => {
+          show(i);
+          get("dag").scrollIntoView({block: "nearest"});
+        });
+        cell.append(button);
+        row.append(cell, ...choice.map((value, slot) => element("td", slots[slot].forms[value])),
+          element("td", String(refs.length)));
+        fragment.append(row);
+        return row;
+      });
+      get("catalog-body").append(fragment);
+      catalogRows[selected].classList.add("selected");
+    }
+
+    get("variant").max = variants.length;
+    get("total").textContent = `из ${variants.length}`;
+    get("catalog-title").textContent = `Каталог всех ${variants.length} вариантов`;
+    get("jump").addEventListener("submit", event => {
+      event.preventDefault();
+      show(+get("variant").value - 1);
+    });
+    get("previous").addEventListener("click", () => show(selected - 1));
+    get("next").addEventListener("click", () => show(selected + 1));
+    get("largest").addEventListener("click", () => show(largest));
+    get("vacuum").addEventListener("click", () => show(0));
+    get("zoom").addEventListener("input", () => drawGraph(variants[selected][1]));
+    get("catalog").addEventListener("toggle", populateCatalog);
+    makeControls();
+    show(largest);
+  </script>
+</body>
+</html>
