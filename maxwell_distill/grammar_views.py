@@ -20,31 +20,31 @@ PALETTE = {
     "diffusion_h": ("#69429b", "#eaddf8"),
 }
 LABELS = {
-    "ampere": "Ветвь Ампера",
-    "dielectric": "Диэлектрическая поправка (оба уравнения H)",
-    "ohmic": "Омический член",
-    "diffusion_d": "Диффузия D",
-    "diffusion_h": "Диффузия H (обе компоненты)",
+    "ampere": "Ampère coupling",
+    "dielectric": "Dielectric correction (both H equations)",
+    "ohmic": "Ohmic loss",
+    "diffusion_d": "D diffusion",
+    "diffusion_h": "H diffusion (both components)",
 }
 FORM_LABELS = {
-    "ampere:inside": "C(qH)",
-    "ampere:outside": "qC(H)",
-    "dielectric": "R((q−1)D)",
-    "dielectric:outside": "(q−1)R(D)",
-    "dielectric:split": "(q−1)R(D) + D R(q−1)",
-    "dielectric:square": "R((q²−1)D)",
-    "dielectric:outside-square": "(q²−1)R(D)",
-    "dielectric:split-square": "(q²−1)R(D) + D R(q²−1)",
-    "ohmic": "−σqD",
+    "ampere:inside": "C(κH)",
+    "ampere:outside": "κC(H)",
+    "dielectric": "R((κ−1)D)",
+    "dielectric:outside": "(κ−1)R(D)",
+    "dielectric:split": "(κ−1)R(D) + D R(κ−1)",
+    "dielectric:square": "R((κ²−1)D)",
+    "dielectric:outside-square": "(κ²−1)R(D)",
+    "dielectric:split-square": "(κ²−1)R(D) + D R(κ²−1)",
+    "ohmic": "−σκD",
     "ohmic:unweighted": "−σD",
-    "ohmic:square": "−σq²D",
+    "ohmic:square": "−σκ²D",
 }
 FORM_LABELS.update({
     f"diffusion_{field.lower()}{suffix}": expression
     for field in ("D", "H")
     for suffix, expression in (
-        ("", f"A({field})"), (":inside", f"A(q{field})"),
-        (":outside", f"qA({field})"),
+        ("", f"A({field})"), (":inside", f"A(κ{field})"),
+        (":outside", f"κA({field})"),
     )
 })
 
@@ -52,6 +52,7 @@ FORM_LABELS.update({
 def largest_graph():
     """Maximize the compiled node count within the admissible grammar."""
     def size(terms):
+        """Break node-count ties by preferring more optional branches."""
         optional = sum(branch_name(term) in OPTIONAL for term in terms)
         return len(make_dag(terms)["nodes"]), optional
 
@@ -70,6 +71,7 @@ def component_groups(dag):
     }
 
     def mark(name, group):
+        """Mark a node and its dependencies as used by this branch."""
         if group in membership[name]:
             return
         membership[name].add(group)
@@ -116,7 +118,7 @@ def grammar_catalog():
             "optional": slot in OPTIONAL,
             "palette": PALETTE.get(slot),
             "forms": [FORM_LABELS[form] if form else (
-                "C(H)" if slot == "ampere" else "Выключена"
+                "C(H)" if slot == "ampere" else "Off"
             ) for form in options],
         }
         for slot, options in zip(SLOTS, forms)

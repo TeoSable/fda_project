@@ -1,9 +1,9 @@
 <!doctype html>
-<html lang="ru">
+<html lang="en">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Грамматика графов Максвелла</title>
+  <title>Maxwell graph grammar</title>
   <style>
     :root { color: #192838; background: #f4f6f8; font: 15px/1.45 system-ui, sans-serif; }
     * { box-sizing: border-box; }
@@ -54,33 +54,33 @@
   </style>
 </head>
 <body>
-  <h1>Грамматика графов Максвелла</h1>
-  <p class="muted">Каждая комбинация переключателей задаёт один допустимый DAG.
-    Цвет показывает принадлежность к ветви, нейтральные узлы общие или обязательные.</p>
-  <div id="slots" class="controls" aria-label="Ветви и формы"></div>
+  <h1>Maxwell graph grammar</h1>
+  <p class="muted">Toggle branches and choose their forms to explore the admissible graphs.
+    Colors identify individual branches. Neutral nodes are shared or required.</p>
+  <div id="slots" class="controls" aria-label="Branches and forms"></div>
   <div class="toolbar">
     <form id="jump" class="variant-number">
-      <label for="variant">Вариант</label>
+      <label for="variant">Variant</label>
       <input id="variant" type="number" min="1" required>
       <span id="total"></span>
-      <button type="submit">Перейти</button>
+      <button type="submit">Go to variant</button>
     </form>
-    <button type="button" id="previous" aria-label="Предыдущий вариант">←</button>
-    <button type="button" id="next" aria-label="Следующий вариант">→</button>
-    <button type="button" id="largest">Максимальный DAG</button>
-    <button type="button" id="vacuum">Вакуумный DAG</button>
+    <button type="button" id="previous" aria-label="Previous variant">←</button>
+    <button type="button" id="next" aria-label="Next variant">→</button>
+    <button type="button" id="largest">Largest DAG</button>
+    <button type="button" id="vacuum">Vacuum DAG</button>
   </div>
-  <section class="graph-card" aria-label="Вычислительный граф">
+  <section class="graph-card" aria-label="Computational graph">
     <div class="graph-bar">
       <strong id="stats" aria-live="polite"></strong>
-      <label for="zoom">Масштаб <input type="range" id="zoom" min="55" max="165" value="105"></label>
+      <label for="zoom">Zoom <input type="range" id="zoom" min="55" max="165" value="105"></label>
     </div>
     <div class="graph-scroll" id="dag"></div>
   </section>
-  <p class="muted">q = 1/ε, C — ротор H, R(F) = (−∂ᵧF, ∂ₓF), A — лапласиан / 100.
-    Фарадей присутствует во всех вариантах.</p>
+  <p class="muted">Here κ = 1/ε, C(H) is the curl of H, R(F) = (−∂ᵧF, ∂ₓF), and A is the Laplacian divided by 100.
+    Every variant includes the Faraday term.</p>
   <details id="catalog">
-    <summary id="catalog-title">Каталог вариантов</summary>
+    <summary id="catalog-title">Variant catalog</summary>
     <div class="catalog-scroll">
       <table>
         <thead id="catalog-head"></thead>
@@ -91,6 +91,7 @@
   <script type="application/json" id="grammar-data">__GRAMMAR_DATA__</script>
   <script>
     "use strict";
+    /** Look up a control or output element by its document ID. */
     const get = id => document.getElementById(id);
     const {slots, expressions, variants, largest} = JSON.parse(get("grammar-data").textContent);
     const variantByChoice = new Map(variants.map(([choice], i) => [choice.join(","), i]));
@@ -99,12 +100,14 @@
     let selected = largest;
     let catalogRows = [];
 
+    /** Create an HTML element and optionally populate its text. */
     function element(tag, text) {
       const item = document.createElement(tag);
       if (text !== undefined) item.textContent = text;
       return item;
     }
 
+    /** Create an SVG element with attributes and optional text. */
     function svgElement(tag, attrs, text) {
       const item = document.createElementNS("http://www.w3.org/2000/svg", tag);
       for (const [name, value] of Object.entries(attrs)) item.setAttribute(name, value);
@@ -112,12 +115,14 @@
       return item;
     }
 
+    /** Open the variant obtained by choosing a different term in one slot. */
     function selectForm(slot, form) {
       const choice = variants[selected][0].slice();
       choice[slot] = form;
       show(variantByChoice.get(choice.join(",")));
     }
 
+    /** Build the branch switches and populate each list of admissible forms. */
     function makeControls() {
       slots.forEach((slot, i) => {
         const card = element("div");
@@ -130,7 +135,7 @@
         label.className = "slot-title";
         const title = element("span", slot.label);
         const select = element("select");
-        select.setAttribute("aria-label", slot.label + ", форма");
+        select.setAttribute("aria-label", slot.label + " form");
         const toggle = slot.optional ? element("input") : null;
         if (toggle) {
           toggle.type = "checkbox";
@@ -154,6 +159,7 @@
       });
     }
 
+    /** Place DAG nodes in dependency layers and align the equation outputs. */
     function layout(refs) {
       const layers = [];
       const nodes = new Map();
@@ -182,16 +188,18 @@
       return {nodes, width, height};
     }
 
+    /** Return the branch colors or a null value for shared nodes. */
     function palette(group) {
       return group ? slots[group - 1].palette : null;
     }
 
+    /** Draw the active DAG with branch colors and update its node and edge counts. */
     function drawGraph(refs) {
       const {nodes, width, height} = layout(refs);
       const scale = +get("zoom").value / 100;
       const svg = svgElement("svg", {
         viewBox: `0 0 ${width} ${height}`, width: width * scale,
-        height: height * scale, role: "img", "aria-label": "Узлы и рёбра графа",
+        height: height * scale, role: "img", "aria-label": "Graph nodes and edges",
       });
       let edges = 0;
       for (const child of nodes.values()) {
@@ -222,9 +230,10 @@
         svg.append(part);
       }
       get("dag").replaceChildren(svg);
-      get("stats").textContent = `Вариант ${selected + 1} · Узлы ${nodes.size} · Рёбра ${edges}`;
+      get("stats").textContent = `Variant ${selected + 1} · ${nodes.size} nodes · ${edges} edges`;
     }
 
+    /** Synchronize the diagram, branch controls, navigation and catalog selection. */
     function show(index) {
       if (!Number.isInteger(index) || index < 0 || index >= variants.length) return;
       if (catalogRows[selected]) catalogRows[selected].classList.remove("selected");
@@ -247,10 +256,11 @@
       drawGraph(refs);
     }
 
+    /** Build the complete variant table the first time it is opened. */
     function populateCatalog() {
       if (!get("catalog").open || catalogRows.length) return;
       const heading = element("tr");
-      for (const label of ["Вариант", ...slots.map(slot => slot.label), "Узлы"]) {
+      for (const label of ["Variant", ...slots.map(slot => slot.label), "Nodes"]) {
         heading.append(element("th", label));
       }
       get("catalog-head").append(heading);
@@ -275,8 +285,8 @@
     }
 
     get("variant").max = variants.length;
-    get("total").textContent = `из ${variants.length}`;
-    get("catalog-title").textContent = `Каталог всех ${variants.length} вариантов`;
+    get("total").textContent = `of ${variants.length}`;
+    get("catalog-title").textContent = `Catalog of all ${variants.length} variants`;
     get("jump").addEventListener("submit", event => {
       event.preventDefault();
       show(+get("variant").value - 1);

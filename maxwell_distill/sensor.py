@@ -34,6 +34,16 @@ def teacher_phase_speed(teacher, dt, trained_grid):
     return float(-phase * cells / (2 * np.pi * trained_grid * dt))
 
 
+def predict_echo(offset, scale, length, speed):
+    """Adjust the calibrated two-way travel time by a model's wave speed."""
+    return float(offset + scale * length / speed)
+
+
+def graph_speed(coefficients):
+    """Return the homogeneous long-wave speed of the Maxwell DAG."""
+    return float(np.sqrt(coefficients["ampere"] * coefficients["faraday"]))
+
+
 def evaluate_sensor(models, teacher, dt, grid):
     """Calibrate the shared timing map on 5/10 m and extrapolate to 20 m."""
     times = {length: echo_time(load_trace(length)) for length in LENGTHS}
@@ -41,13 +51,12 @@ def evaluate_sensor(models, teacher, dt, grid):
         np.array(((1, 5), (1, 10))), np.array((times[5], times[10]))
     )
     speeds = {
-        name: float(np.sqrt(model["coefficients"]["ampere"]
-                            * model["coefficients"]["faraday"]))
+        name: graph_speed(model["coefficients"])
         for name, model in models.items()
     }
     speeds["teacher"] = teacher_phase_speed(teacher, dt, grid)
     predictions = {
-        name: float(offset + scale * 20 / speed)
+        name: predict_echo(offset, scale, LENGTHS[-1], speed)
         for name, speed in speeds.items()
     }
     predictions["constant_delay"] = times[10]
@@ -61,3 +70,32 @@ def evaluate_sensor(models, teacher, dt, grid):
             for name, predict in predictions.items()
         },
     }
+
+
+def comparison_echo_errors(sensor, comparison):
+    """Return held-out timing error for each saved comparison method.
+
+    Use the native coefficients of the clean selections. Aggregate search
+    repeats by the median absolute error across their predictions.
+    """
+    length = LENGTHS[-1]
+    observed = sensor["observed_echo_us"][str(length)]
+    offset = sensor["calibration_offset_us"]
+    scale = sensor["calibration_scale_us_per_m"]
+
+    def error(model):
+        """Evaluate one saved DAG on the held-out cable length."""
+        speed = graph_speed(model["coefficients"])
+        prediction = predict_echo(offset, scale, length, speed)
+        return 1000 * abs(prediction - observed)
+
+    runs = comparison["runs"]
+    errors = {
+        name: float(np.median([error(run["models"][name]) for run in runs]))
+        for name in runs[0]["models"]
+    }
+    errors.update({
+        name: error(model)
+        for name, model in comparison["regression_baselines"].items()
+    })
+    return errors

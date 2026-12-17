@@ -1,0 +1,5 @@
+- A Maxwell grammar defines 1,344 candidate computational graphs.
+- A convolutional teacher improves direct fitting under noisy calibration.
+- Paired searches quantify the impact of the sensitivity penalty.
+- Common RK4 refits isolate graph selection from coefficient estimation.
+- Distillation and the fixed Maxwell graph both give about 86 ns echo error.

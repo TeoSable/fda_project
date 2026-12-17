@@ -89,6 +89,7 @@ def reconstruction_html(data):
 
 
 def main():
+    """Write the offline comparison viewer from saved test forecasts."""
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--results", type=Path, default=Path("results"))
     parser.add_argument("--output", type=Path)

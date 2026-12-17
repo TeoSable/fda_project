@@ -38,7 +38,11 @@ def rk4_step(rhs, state, dt):
 
 
 def integrate(rhs, initial, dt, frames, substeps=1):
-    """Return future states with the time axis following the batch axis."""
+    """Integrate batched fields with RK4 and save one state per interval.
+
+    Each interval of length dt is divided into equal substeps. The saved
+    array has axes (trajectory, time, component, x, y) and starts at t=dt.
+    """
     state = initial
     trajectory = []
 
@@ -55,6 +59,7 @@ def reference(initial, material, dt, frames, substeps=3):
     inverse_epsilon, sigma = np.moveaxis(material, 1, 0)
 
     def rhs(state):
+        """Apply the discrete Maxwell curls and Ohmic loss for this medium."""
         displacement, hx, hy = np.moveaxis(state, 1, 0)
         electric = inverse_epsilon * displacement
         return np.stack(
@@ -90,6 +95,7 @@ class Collection:
     family: np.ndarray
 
     def subset(self, indices):
+        """Select matching trajectories, material maps, and family labels."""
         return Collection(
             self.initial[indices], self.material[indices],
             self.future[indices], self.family[indices],

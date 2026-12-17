@@ -6,7 +6,12 @@ import numpy as np
 
 
 def features(state, material, radius, conditioned):
-    """Build a periodic receptive field shared by all spatial locations."""
+    """Build a periodic receptive field shared by all spatial locations.
+
+    Inputs have axes (trajectory, channel, x, y). Material channels hold
+    inverse permittivity and conductivity. The output has axes
+    (trajectory, x, y, feature), with neighborhoods flattened into features.
+    """
     electric = state[:, :1] * material[:, :1]
     local = np.concatenate((state, electric, electric * material[:, 1:]), 1)
     if conditioned:

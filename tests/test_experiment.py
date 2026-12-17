@@ -23,13 +23,17 @@ from maxwell_distill.teacher import train_teacher
 
 
 class ExperimentTests(unittest.TestCase):
+    """Check the solver, graph search, measurement inputs and viewers."""
+
     @classmethod
     def setUpClass(cls):
+        """Generate a small collection covering every material family."""
         cls.dt = 0.014
         cls.frames = 4
         cls.data = make_collection(31, 2, 12, cls.dt, cls.frames)
 
     def test_graphs_are_topological_and_have_three_equations(self):
+        """Require three residuals and backward references in every graph."""
         for terms in EXPRESSION_GRAPHS:
             nodes = make_dag(terms)["nodes"]
             seen = set()
@@ -40,6 +44,7 @@ class ExperimentTests(unittest.TestCase):
             self.assertEqual(sum(node["op"] == "=0" for node in nodes), 3)
 
     def test_physical_graph_reproduces_reference(self):
+        """Check the physical rollout and discrete magnetic divergence."""
         coefficients = dict.fromkeys(CORE + PHYSICAL, 1)
         prediction = forecast(
             PHYSICAL, coefficients, self.data, self.dt, self.frames
@@ -50,6 +55,7 @@ class ExperimentTests(unittest.TestCase):
         )
 
     def test_conditional_noise_uses_the_given_scale(self):
+        """Verify conditional noise, its zero-dose case and W1 distance."""
         response, scale = np.array([1., 2.]), np.array([0.1, 0.4])
         z = np.array([1., -1.])
         np.testing.assert_array_equal(conditional_noise(response, scale, 0, z),
@@ -59,6 +65,7 @@ class ExperimentTests(unittest.TestCase):
         np.testing.assert_allclose(marginal_w1([[0], [2]], [[4], [2]]), [2])
 
     def test_conditional_bootstrap_refits_have_valid_marginals(self):
+        """Check stratified resampling and nonzero coefficient sensitivity."""
         target = self.data.future
         probe = ConditionalIntervention.prepare(
             target, np.zeros_like(target), self.data.family, 0.02, 0.5, 4,
@@ -67,16 +74,21 @@ class ExperimentTests(unittest.TestCase):
         np.testing.assert_array_equal(self.data.family[probe.bootstrap],
                                       np.tile(self.data.family, (20, 1)))
         coefficients = dict.fromkeys(CORE + PHYSICAL, 1)
-        stats = probe.assess(PHYSICAL, coefficients, self.data, target, self.dt)
-        self.assertEqual(np.shape(stats["w1"]), (len(LEVELS), len(coefficients)))
+        stats = probe.assess(
+            PHYSICAL, coefficients, self.data, target, self.dt
+        )
+        expected_shape = (len(LEVELS), len(coefficients))
+        self.assertEqual(np.shape(stats["w1"]), expected_shape)
         self.assertEqual(stats["w1"][0], [0, 0, 0, 0])
         self.assertGreater(stats["penalty"], 0)
 
     def test_fit_recovers_reference_couplings(self):
+        """Recover unit coefficients from the simulated Maxwell solution."""
         fit = fit_rollout(PHYSICAL, self.data, self.data.future, 0.5, self.dt)
         np.testing.assert_allclose(list(fit.values()), 1, atol=0.003)
 
     def test_gaussian_distillation_matches_weighted_pseudotarget(self):
+        """Check that the regression objectives differ by a fixed constant."""
         labels = np.arange(10)
         teacher, prediction = labels + 2, labels - 1
         trust = 0.25
@@ -88,6 +100,7 @@ class ExperimentTests(unittest.TestCase):
         )
 
     def test_training_and_recursive_forecast_are_deterministic(self):
+        """Recover identical weights and valid forecasts at a fixed seed."""
         first = train_teacher(self.data, 1, 4, 123, samples=2000)
         second = train_teacher(self.data, 1, 4, 123, samples=2000)
         np.testing.assert_array_equal(first.coefficients, second.coefficients)
@@ -98,7 +111,9 @@ class ExperimentTests(unittest.TestCase):
         self.assertTrue(np.isfinite(prediction).all())
 
     def test_annealing_tracks_single_branch_edits(self):
+        """Check the winner and each proposal against the rewrite grammar."""
         def score(terms):
+            """Penalize differences from the physical branches."""
             missing = len(set(PHYSICAL) ^ set(terms))
             return Candidate(
                 {}, 0.01 * missing, {"penalty": 0}, {}, len(terms)
@@ -110,10 +125,12 @@ class ExperimentTests(unittest.TestCase):
         state = ()
         for move in history:
             proposed = tuple(move["proposal"])
-            self.assertIn(proposed, {item[0] for item in graph_neighbors(state)})
+            neighbors = {item[0] for item in graph_neighbors(state)}
+            self.assertIn(proposed, neighbors)
             state = move["state"]
 
     def test_expression_grammar_is_connected_and_reversible(self):
+        """Reach every variant and verify the reverse edge of each edit."""
         states = set(EXPRESSION_GRAPHS)
         self.assertEqual(len(states), 1344)
         pending = [()]
@@ -138,6 +155,7 @@ class ExperimentTests(unittest.TestCase):
         self.assertEqual(visited, states)
 
     def test_all_expression_variants_compile(self):
+        """Compile each variant with exactly its expected parameters."""
         for terms in EXPRESSION_GRAPHS:
             dag = make_dag(terms)
             self.assertEqual(
@@ -145,6 +163,7 @@ class ExperimentTests(unittest.TestCase):
             )
 
     def test_largest_graph_colors_each_optional_branch_as_a_unit(self):
+        """Check group colors on the largest graph and its coupled terms."""
         dag = make_dag(largest_graph())
         self.assertEqual(
             len(dag["nodes"]),
@@ -162,6 +181,7 @@ class ExperimentTests(unittest.TestCase):
             self.assertTrue(all(groups[node["id"]] == name for node in roots))
 
     def test_explorer_catalog_matches_every_compiled_dag(self):
+        """Match serialized viewer nodes and edges against the compiler."""
         catalog = grammar_catalog()
         variants = catalog["variants"]
         expressions = catalog["expressions"]
@@ -179,6 +199,7 @@ class ExperimentTests(unittest.TestCase):
                 self.assertEqual(expressions[key][1], expected)
 
     def test_moving_the_weight_changes_the_discrete_equation(self):
+        """Distinguish material rewrites and recover their vacuum limit."""
         variants = ("dielectric", "dielectric:outside", "dielectric:split")
         coefficients = dict.fromkeys(CORE + ("dielectric",), 1)
         inside, outside, split = [
@@ -198,6 +219,7 @@ class ExperimentTests(unittest.TestCase):
             np.testing.assert_array_equal(common, moved)
 
     def test_sensor_units_and_echo_detection(self):
+        """Check the picked echo times in microseconds against the CSVs."""
         times = [echo_time(load_trace(length)) for length in (5, 10, 20)]
         np.testing.assert_allclose(times, (0.181, 0.446, 0.890), atol=0.001)
 

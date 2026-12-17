@@ -40,7 +40,12 @@ def bounded_refit(gram, rhs, lower, upper):
 
 
 def bootstrap_draws(initial, jacobian, standardized, bootstrap):
-    """Resample residual trajectories and refit at fixed inputs."""
+    """Resample residual trajectories and refit at fixed inputs.
+
+    The Jacobian and responses are already weighted by conditional scale.
+    Bootstrap indices select source trajectories for each fixed design block.
+    The result has axes (noise condition, replicate, coefficient).
+    """
     blocks, p = jacobian.shape[0], jacobian.shape[-1]
     design = jacobian.reshape(blocks, -1, p)
     responses = standardized.reshape(len(standardized), blocks, -1)
@@ -96,6 +101,24 @@ def summarize_draws(draws):
     }
 
 
+def sampled_rollout(terms, coefficients, data, frames, dt):
+    """Return the sampled RK4 forecast and its coefficient Jacobian."""
+    initial = np.array(list(coefficients.values()))
+
+    def predict(values):
+        """Integrate with the trial coefficients and sample the rollout."""
+        parameters = dict(zip(coefficients, values))
+        computed = forecast(terms, parameters, data, dt, frames)
+        return ConditionalIntervention.sample(computed).astype(np.float64)
+
+    center = predict(initial)
+    offsets = np.eye(len(initial)) * 0.001
+    derivative = np.stack([
+        (predict(initial + offset) - center) / 0.001 for offset in offsets
+    ], axis=-1)
+    return center, derivative
+
+
 @dataclass(frozen=True)
 class ConditionalIntervention:
     """Fixed calibration design and shared random draws across candidates."""
@@ -135,19 +158,9 @@ class ConditionalIntervention:
     def assess(self, terms, coefficients, data, target, dt):
         """Refit coefficients of a locally linearized RK4 forecast."""
         initial = np.array(list(coefficients.values()))
-
-        def predict(values):
-            parameters = dict(zip(coefficients, values))
-            computed = forecast(
-                terms, parameters, data, dt, target.shape[1]
-            )
-            return self.sample(computed).astype(np.float64)
-
-        center = predict(initial)
-        offsets = np.eye(len(initial)) * 0.001
-        derivative = np.stack([
-            (predict(initial + offset) - center) / 0.001 for offset in offsets
-        ], axis=-1)
+        center, derivative = sampled_rollout(
+            terms, coefficients, data, target.shape[1], dt
+        )
 
         error = self.sample(target) - center
         shifted = [error]
@@ -157,5 +170,7 @@ class ConditionalIntervention:
         )
         standardized = np.asarray(shifted) / self.scale
         jacobian = derivative / self.scale[..., None]
-        draws = bootstrap_draws(initial, jacobian, standardized, self.bootstrap)
+        draws = bootstrap_draws(
+            initial, jacobian, standardized, self.bootstrap
+        )
         return summarize_draws(draws)

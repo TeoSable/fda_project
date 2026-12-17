@@ -22,6 +22,7 @@ def distillation_loss(prediction, labels, teacher, trust):
 
 
 def mse(prediction, labels):
+    """Return the mean squared error over all supplied entries."""
     return float(np.mean((prediction - labels) ** 2, dtype=np.float64))
 
 
@@ -80,6 +81,7 @@ def fit_rollout(terms, data, teacher, trust, dt, iterations=5):
     values = np.array(list(initial.values()))
 
     def simulate(parameters):
+        """Map the coefficient vector to a full calibration rollout."""
         return forecast(terms, dict(zip(names, parameters)), data, dt, frames)
 
     prediction = simulate(values)
@@ -112,6 +114,7 @@ class Candidate:
     nodes: int
 
     def score(self, weight):
+        """Combine validation loss, node cost and intervention penalty."""
         return (
             self.loss + COMPLEXITY_WEIGHT * self.nodes
             + weight * (self.intervention["penalty"]
@@ -154,7 +157,9 @@ def proposal_distribution(graph, redundancy, intervention_weight):
         weights[neighbor] = 4 if intervention_weight and prefer_removal else 1
 
     total = sum(weights.values())
-    probabilities = {state: weight / total for state, weight in weights.items()}
+    probabilities = {
+        state: weight / total for state, weight in weights.items()
+    }
     return probabilities, moves
 
 
@@ -165,11 +170,13 @@ def anneal(evaluate, initial, seed, intervention_weight, steps=36):
     history = []
 
     def score(graph):
+        """Evaluate a graph once and return its objective for this chain."""
         if graph not in cache:
             cache[graph] = evaluate(graph)
         return cache[graph].score(intervention_weight)
 
     def proposals(graph):
+        """Return edit probabilities from the graph's cached diagnostics."""
         return proposal_distribution(
             graph, cache[graph].redundancy, intervention_weight
         )

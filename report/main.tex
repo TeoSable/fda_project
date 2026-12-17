@@ -1,0 +1,554 @@
+% !TeX program = pdflatex
+% Based on Elsevier's elsarticle-template-num.tex.
+% Add verified author names, affiliations and contact details before submission.
+\documentclass[preprint,12pt]{elsarticle}
+\journal{Journal of Computational Physics}
+
+\usepackage{amsmath,amssymb}
+\usepackage{array,tabularx}
+\usepackage{pgfplots}
+\usepackage[hidelinks]{hyperref}
+\pgfplotsset{compat=1.17}
+\setlength{\emergencystretch}{2em}
+\renewcommand{\arraystretch}{1.13}
+\newcolumntype{Y}{>{\raggedright\arraybackslash}X}
+\newcommand{\mse}{\operatorname{MSE}}
+\newcommand{\pair}[2]{\ensuremath{#1\to#2}}
+\definecolor{inkblue}{HTML}{23536B}
+\definecolor{brick}{HTML}{A7492D}
+\definecolor{moss}{HTML}{486C52}
+\definecolor{plum}{HTML}{764077}
+\pgfplotsset{experiment axis/.style={
+  width=.9\linewidth, height=5.7cm, grid=major, grid style={gray!23},
+  tick align=outside, scaled ticks=false,
+  tick label style={font=\small}, label style={font=\small},
+  legend style={font=\small,draw=none,fill=white}
+}}
+
+\begin{document}
+\begin{frontmatter}
+\title{Distilling Neural Forecasts into Computational Graphs for Electrodynamics}
+
+\author[mipt]{Fedor Sobolevsky}
+\affiliation[mipt]{organization={Moscow Institute of Physics and Technology},city={Moscow},country={Russia}}
+
+\begin{abstract}
+We study whether a frozen convolutional forecast of electromagnetic fields can
+be distilled into a system of differential equations. A grammar around the
+two-dimensional Maxwell equations defines 1344 computational graphs.
+Simulated annealing selects the structure and damped Gauss--Newton fits the
+coefficients of a ten-frame RK4 forecast. We compare nine selection
+methods under clean targets, noisy calibration targets, and noisy
+calibration and validation targets, with a shared clean test set.
+Across four paired seeds, omitting the sensitivity penalty lowered the
+median test error from 0.976\% to 0.546\% on clean data and from 1.531\%
+to 1.144\% with noisy calibration and clean validation. With both splits
+noisy, both variants yielded about 1.14\%. A common RK4 refit compares
+the selected structures at the same calibration targets. On a held-out
+coaxial cable trace, the distilled and physical models had echo-time
+errors of about 86 ns.
+\end{abstract}
+
+\begin{keyword}
+Knowledge distillation \sep Maxwell's equations \sep Equation discovery
+\sep Computational graphs \sep Simulated annealing \sep Reflectometry
+\sep Electrodynamics \sep Neural network \sep Data intervention
+\end{keyword}
+\end{frontmatter}
+
+\section{Introduction}
+When forecasting physical processes, researchers face a dilemma: to use a neural network approximation of high accuracy, but little to no physical interpretability, or to build an interpretable physics-informed model, potentially sacrificing simplicity, stability and/or reconstruction quality. This study aims to combine the strengths of both approaches by training a neural network to make high-accuracy forecast and then distilling its knowledge to a physics-informed model. When forecasting electromagnetic processes, it is natural to assume that they are governed by a system of differential equations, so one suitable model for their reconstruction would be a computational graph (later referred to as a DAG~--- directed acyclic graph) of a system of differential equations. Given a search space of physically appropriate DAGs, we can then use methods of graph search and selection to build our physics-informed model.
+
+We study the above distillation task in a controlled
+setting where the governing equations and material maps are known.
+The aim is to determine which graph forms can be recovered when a frozen
+neural teacher supplies forecasts and the graph student has only 15
+calibration trajectories. We follow a likelihood-based distillation loss proposed by
+Grabovoy and Strijov \cite{grabovoy2022probabilistic}. The proposed approach is also compared to a number of alternatives (see section~\ref{sec:alternatives}.
+
+We examine three hypotheses. First, distillation without the sensitivity
+penalty, denoted $D_0$, should have a lower test error to reference fields
+than direct fitting $S_0$ under noisy calibration. Second, adding the
+penalty, denoted $D_1$, should reduce sensitivity and graph size while
+maintaining or improving test accuracy. Third, $D_1$ should extrapolate
+the echo time of an unseen cable length more accurately than a fixed
+Maxwell graph. We use simulation to check structure and field accuracy,
+and measured reflectometry traces to check transfer of echo timing.
+We also test whether adding noise to validation changes graph selection
+when the calibration targets, teacher and test trajectories are fixed.
+
+
+\section{Alternative approaches} \label{sec:alternatives}
+Sparse regression estimates the contributions of candidate terms from
+observed trajectories. In strong form, these estimates depend on local
+differences between frames, which can amplify calibration noise
+\cite{rudy2017data}. Weak regression integrates the equations against test
+functions. This reduces the influence of individual noisy samples, with
+the window determining which temporal and spatial variations contribute
+to the fit \cite{messenger2021weak}. Ensemble-SINDy uses resampling to
+estimate how often each term is selected \cite{fasel2022ensemble}. We
+apply it to both regression forms to assess whether aggregating support
+across complete trajectories improves the selected equations.
+
+UBIC tests how the ranking changes when model fit and parameter count are
+combined with an estimate of coefficient uncertainty
+\cite{thanasutives2025bayesian}. We give UBIC the graphs and coefficients
+from each paired penalized annealing run, so differences in selection can be
+attributed to the criterion within that candidate pool. DISCOVER learns
+which grammar choices tend to produce high-scoring equations
+\cite{du2024discover}. It explores its own candidates under the same
+scoring rule and evaluation budget as penalized annealing. Uniform search shares
+these conditions and provides a baseline for judging the value of guided
+proposals.
+
+Table~\ref{tab:alternatives} summarizes the strengths and limitations of
+each approach in this setting. The regression methods reuse a common
+feature matrix to consider the full grammar, while the rollout searches
+are compared at equal numbers of evaluated graphs. A common RK4 fit
+then holds each selected structure fixed and estimates its coefficients
+from the same calibration targets. Section~\ref{sec:comparison-protocol}
+details these controls.
+
+\begin{table}[!t]
+\centering\small
+\caption{Alternative approaches and their trade-offs in this experiment.}
+\label{tab:alternatives}
+\begin{tabularx}{\linewidth}{@{}YY@{}}
+\hline
+\textbf{Strengths} & \textbf{Limitations}\\ \hline
+\multicolumn{2}{@{}l@{}}{\textbf{Annealing with and without a sensitivity penalty} \cite{kirkpatrick1983optimization,hastings1970monte}}\\
+Paired local searches compare the effect of sensitivity-aware selection.
+ & Results depend on the visited graphs. The penalty can remove a physical term.\\ \hline
+\multicolumn{2}{@{}l@{}}{\textbf{UBIC} \cite{thanasutives2025bayesian}}\\
+Ranks a common candidate pool by fit, complexity and uncertainty.
+ & Depends on the candidate pool and a local coefficient covariance.\\ \hline
+\multicolumn{2}{@{}l@{}}{\textbf{DISCOVER} \cite{du2024discover}}\\
+Learns a policy over grammar forms from evaluated candidates.
+ & The small budget limits the number of complete expressions it sees.\\ \hline
+\multicolumn{2}{@{}l@{}}{\textbf{Uniform search}}\\
+Controls for the starting graphs, evaluation budget and score.
+ & Proposals do not use earlier scores.\\ \hline
+\multicolumn{2}{@{}l@{}}{\textbf{Strong and weak sparse regression} \cite{rudy2017data,messenger2021weak}}\\
+A common feature matrix supports all legal structures. Weak windows
+reduce the effect of rapid fluctuations.
+ & Pointwise differences are noise sensitive. Weak fits depend on the window.\\ \hline
+\multicolumn{2}{@{}l@{}}{\textbf{Ensemble-SINDy} \cite{fasel2022ensemble}}\\
+Inclusion frequencies reveal which forms survive resampling.
+ & Averaging coefficients with zeros can attenuate selected terms.\\ \hline
+\end{tabularx}
+\end{table}
+
+\section{Data and numerical model}
+
+\subsection{Maxwell trajectories}
+
+The state $u=(D,H_x,H_y)$ is sampled on a periodic $18\times18$
+grid on the unit square. Here $D=D_z$, $\kappa=1/\varepsilon$ and
+$E_z=\kappa D$. In the absence of sources and with unit magnetic
+permeability, we use the $\mathrm{TM}_z$ reduction
+\begin{equation}
+\label{eq:maxwell}
+\partial_t D=\partial_xH_y-\partial_yH_x-\sigma \kappa D,\qquad
+\partial_t H_x=-\partial_y(\kappa D),\qquad
+\partial_t H_y=\partial_x(\kappa D).
+\end{equation}
+Periodic centered differences approximate the spatial operators. The
+initial displacement and a magnetic potential are sampled from
+low-frequency harmonics. Setting the initial magnetic field to
+$(\partial_yA,-\partial_xA)$ gives zero discrete divergence up to rounding.
+Reference trajectories are stored every $\Delta t=0.018$ for ten steps.
+The reference uses three RK4 substeps per frame interval, whereas the
+student uses one. Doubling the reference substeps changed the test
+trajectories by $2.11\times10^{-6}$ in mean relative norm at fixed
+spatial resolution.
+
+The five families are vacuum, a fused-silica inclusion, a water
+inclusion, a fused-silica layer, and a conductive inclusion with the
+dielectric contrast of water. Vacuum has $\kappa=1$ and $\sigma=0$.
+For inclusions and layers, the smooth material masks interpolate
+between vacuum and $\varepsilon=n^2$. Refractive indices are evaluated at
+$0.55\,\mathrm{\mu m}$ using published dispersion coefficients
+\cite{malitson1965interspecimen,daimon2007measurement,polyanskiy2024refractiveindex}. In the conductive family a smooth
+mask multiplies a conductivity amplitude sampled uniformly on $[2,5]$.
+
+The collection contains 225 trajectories, with 25, 3, 5 and 12 per
+material family for teacher training, coefficient calibration, validation
+and testing, respectively. All conditions use split seed 2026 and the
+same teacher, chosen on clean validation and then frozen. We compare
+clean targets, noisy calibration targets with clean validation, and noisy
+targets in both calibration and student validation. In each perturbed
+split, future frames become $\widetilde y=(1+\xi)y+\zeta$, with
+$\xi\sim\mathcal{N}(0,0.12^2)$ fixed per trajectory and channel, and
+independent $\zeta\sim\mathcal{N}(0,0.06^2)$ at each entry. The two noisy
+conditions share the exact calibration noise, and the noise on validation
+is drawn independently. Initial states, material maps, teacher training
+and selection data, and test frames are shared and clean.
+
+Figure~\ref{fig:material} illustrates the field and material maps observed
+by the models.
+
+\begin{figure}[!htbp]
+\centering
+\includegraphics[width=\linewidth]{img/material_fields.pdf}
+\caption{Permittivity, conductivity and the final electric-displacement field for a held-out conductive inclusion on the periodic grid. Each map uses its own color scale.}
+\label{fig:material}
+\end{figure}
+
+\subsection{Frozen teacher}
+
+The teacher is a residual convolutional predictor with shared spatial
+weights. A local periodic patch gives linear skip features and
+24 random $\tanh$ features in the selected model. Ridge regression
+estimates the output weights from adjacent training frames. We
+compared radii one and two, material-conditioned features and a linear
+convolution. The selected CNN uses radius two and features coupling the
+material at the central cell with nearby fields. Its validation error
+at seed 2026 was 0.195\%, versus 2.379\% for the radius-two CNN without
+those couplings. At inference, the frozen model recursively feeds its
+previous prediction into the next step.
+
+Figure~\ref{fig:teacher} compares the test performance of the frozen teacher
+with the other candidate predictors in the clean run.
+
+\begin{figure}[!htbp]
+\centering
+\includegraphics[width=\linewidth]{img/teacher_forecasts.pdf}
+\caption{Ten-frame relative test error of the teacher candidates and the persistence baseline. The material-aware CNN was selected by validation before evaluating the test set. The axis is logarithmic.}
+\label{fig:teacher}
+\end{figure}
+
+\section{Graph student and selection methods}
+
+\subsection{Grammar and parameter estimation}
+
+The leaves of each directed acyclic graph (DAG) are fields, material
+maps, constants and fitted parameters. Internal nodes implement
+arithmetic or discrete spatial operators. Common sub-expressions share
+a node. The three residual outputs yield a right-hand side for RK4.
+Let $C(H)=\partial_xH_y-\partial_yH_x$,
+$R(F)=(-\partial_yF,\partial_xF)$ and $A(F)=\Delta F/100$.
+The mandatory terms are Amp\`ere coupling with coefficient $a$ and
+Faraday coupling $bR(D)$. Table~\ref{tab:grammar} lists the available
+forms. All optional contributions have one scalar coefficient each,
+and the magnetic terms share their form and coefficient between the
+two components. The grammar contains $3\times7\times4^3=1344$ DAGs.
+Product-rule expansions and placements of material weights are
+distinct discrete operators. The fixed Maxwell reference uses the
+physical forms and unit coefficients.
+
+\begin{table}[!htbp]
+\centering\small
+\caption{Grammar forms before multiplication by their fitted coefficients.
+An absent branch contributes zero.}
+\label{tab:grammar}
+\begin{tabularx}{\linewidth}{@{}p{.22\linewidth}Yc@{}}
+\hline
+Slot & Forms & Count\\ \hline
+Amp\`ere & $C(H)$, $C(\kappa H)$, $\kappa C(H)$ & 3\\
+Dielectric & Absent, or $R(wD)$, $wR(D)$, $wR(D)+D R(w)$ with
+              $w=\kappa-1$ or $\kappa^2-1$ & 7\\
+Ohmic & Absent, $-\sigma D$, $-\sigma \kappa D$, $-\sigma \kappa^2D$ & 4\\
+$D$ diffusion & Absent, $A(D)$, $A(\kappa D)$, $\kappa A(D)$ & 4\\
+$H$ diffusion & Absent, $A(H)$, $A(\kappa H)$, $\kappa A(H)$ & 4\\ \hline
+\end{tabularx}
+\end{table}
+
+For graph $G$ and parameter vector $\theta$, let $u_{G,\theta}$ be the
+ten-frame rollout, $y$ the calibration targets, and $s$ the frozen
+teacher forecasts. With equal fixed Gaussian precisions, Eq.~(18) of
+\cite{grabovoy2022probabilistic} specializes to
+\begin{equation}
+\label{eq:loss}
+ L_\lambda=(1-\lambda)\mse(u_{G,\theta},y)
+            +\lambda\mse(u_{G,\theta},s),\qquad
+ T_\lambda=(1-\lambda)y+\lambda s.
+\end{equation}
+The loss has the same minimizers as squared error to $T_\lambda$.
+We initialize coefficients by regression on one-step increments
+and project them onto the feasible interval. We then use up to five
+damped Gauss--Newton iterations
+on the RK4 rollout. The Jacobian is estimated with finite differences.
+Each parameter lies in $[0,1.8]$. The values $\lambda=0$, $0.5$ and
+$1$ correspond to observations, the equal mixture and teacher-only
+calibration.
+
+\subsection{Conditional perturbations and annealing}
+
+For fixed inputs, the calibration response is perturbed to
+$T_{\lambda,\alpha}=T_\lambda+\alpha s_\lambda Z$, where
+$Z\sim\mathcal{N}(0,1)$ and
+$s_\lambda^2=(1-\lambda)^2s_y^2+\lambda^2s_T^2$.
+The observation scale is $s_y=g\sqrt{s^2+1/4}$, with $g=0.12$
+in noisy calibration and $0.01$ for clean diagnostics. The scale
+$s_T$ is the component-wise teacher root-mean-square residual against
+the validation targets available to the student, floored at $10^{-4}$.
+Thus noisy validation affects this scale, the validation score and any
+validation-tuned choices. At $\alpha=0,0.5,1,2,4$,
+coefficient fits use a local linearization of the RK4 forecast.
+We use every second frame, every third grid point along both
+axes, five realizations at each positive $\alpha$, and 300
+stratified residual resamples of whole trajectories.
+The mean marginal Wasserstein distance $\overline W_1(G)$
+compares zero-noise and perturbed coefficient distributions.
+
+We minimize the validation score
+\begin{equation}
+\label{eq:search}
+ J(G)=\frac{L_\lambda^{\mathrm{val}}(G,\widehat\theta_G)}
+             {\mse(y_{\mathrm{val}},0)}
+       +0.0002N(G)+\eta\left[
+          \frac{\overline W_1(G)}{1.8}+R_{\mathrm{weak}}(G)
+         \right],
+\end{equation}
+where $N(G)$ is the graph node count and $R_{\mathrm{weak}}$
+counts optional branches whose removal changes the prediction by
+less than $10^{-6}$ in normalized squared norm. The penalty
+weight $\eta$ is $0.02$ with perturbations and zero for the control.
+Two chains start at the vacuum graph and the graph with all canonical
+optional branches. Each makes 36 proposals, with geometric
+cooling from $0.02$ to $0.00004$. Moves insert, remove or rewrite
+one branch. With the penalty enabled, proposals that remove a weak branch
+receive four times the weight of other edits. With zero penalty, all legal
+edits have equal proposal weight. The acceptance probability accounts
+for asymmetric proposal probabilities
+\cite{kirkpatrick1983optimization,hastings1970monte}.
+
+\subsection{Comparators and common coefficient fit}
+\label{sec:comparison-protocol}
+
+Both annealing variants use $\lambda=0.5$, the same four paired seeds,
+two initial graphs and 72 proposals per seed. We count the distinct
+evaluated graphs separately for each variant.
+UBIC ranks the exact pool visited by penalized annealing
+\cite{thanasutives2025bayesian}. Our
+adaptation computes a Gaussian deviance from scaled RK4 residuals,
+counts free coefficients, and adds a penalty in proportion to their
+relative posterior spread from a local covariance approximation.
+We use $n=15$ trajectory units in the information criterion and choose
+the uncertainty weight from $\{0.1,1,10,100\}$ on validation.
+The DISCOVER adaptation uses a recurrent policy over the five slots
+and updates it from the upper reward quartile with an entropy bonus
+\cite{du2024discover}. DISCOVER and uniform search share the two starting
+graphs, the score and the evaluation budget with penalized annealing.
+We pair four search seeds across conditions and match the budget to the
+number of distinct graphs evaluated by the corresponding penalized
+annealing run, between 36 and 47 in this experiment.
+
+Strong and weak sparse regressions consider every legal graph through
+a common design matrix. For each parameter count we retain the solution
+with the smallest constrained calibration residual. The strong
+form uses adjacent-frame differences, while the weak form uses
+weighted space--time integrals and shifts the time difference onto
+the test window \cite{rudy2017data,messenger2021weak}. Space averaging uses a
+periodic five-point kernel along each axis. Window lengths of 4, 6
+and 8 steps are compared on validation. For Ensemble-SINDy, each
+form uses 100 bootstrap samples of whole calibration trajectories,
+stratified by family \cite{fasel2022ensemble}. The retained form in each
+slot is selected by inclusion frequency with a validation-tuned
+threshold in $\{0.4,0.6,0.8\}$. Coefficients are averaged across
+replicates, including zeros for omitted terms. These library
+methods fit linear systems across the full grammar. Their budget
+is reported separately from the expensive rollout searches.
+
+All comparison methods use $\lambda=0.5$. Once selection is
+complete, we freeze the selected formulas and fit each distinct
+graph to the original $T_{0.5}$ using the same RK4 rollout and
+Gauss--Newton procedure. Identical graphs in the two noisy conditions
+receive the same refit, because their calibration targets and teacher
+forecasts are shared. Validation and test trajectories are excluded
+from this refit.
+
+\section{Evaluation and results}
+
+\subsection{Measures and ablations}
+
+The primary metric is the mean trajectory-relative test error
+\begin{equation}
+\label{eq:error}
+ E_z(M)=\frac1{60}\sum_{i=1}^{60}
+  \frac{\|\widehat u_{M,i}-z_i\|_2}{\|z_i\|_2},
+  \qquad z\in\{y,s\}.
+\end{equation}
+The norm covers all frames, field components and grid cells.
+For error differences we compute a 95\% percentile interval
+from 2000 paired bootstrap resamples of the 60 test trajectories,
+stratified by medium \cite{efron1979bootstrap}. Search variation is measured
+separately by the four paired search seeds.
+
+\begin{figure}[!htbp]
+\centering
+\includegraphics[width=\linewidth]{img/distillation_ablation.pdf}
+\caption{Ten-frame test errors to the same clean fields and frozen teacher, using search seed 2026 in all three conditions. The vertical line shows the teacher's error against the simulated fields. The horizontal axes are logarithmic.}
+\label{fig:ablation}
+\end{figure}
+
+Under both noisy conditions, mixed distillation without the sensitivity
+penalty achieved 0.752\% test error and direct fitting achieved 1.470\%
+(Fig.~\ref{fig:ablation}). With calibration noise alone, the penalty
+removed the Ohmic term from the mixed-distillation graph, reducing its
+size from 41 to 35 nodes. When validation was also noisy, the penalized
+fit retained $-\sigma D$ and its test error fell from 1.531\% to
+0.752\%. The paired change was $-0.779$ percentage points, with a 95\%
+interval of $[-0.917,-0.652]$. The two direct fits and unpenalized
+mixed distillation selected the same expressions across the noisy
+conditions. In the teacher-only protocol, noisy validation removed
+the Ohmic branch and raised the test error from 0.107\% to 0.975\%.
+The penalized mixed-distillation search visited the smaller graph with
+clean validation. With noisy validation its trajectory bypassed that
+graph, so the observed change also reflects which candidates were explored.
+The Ohmic coefficient was the most sensitive parameter in the clean
+graph (Fig.~\ref{fig:intervention}).
+
+\begin{figure}[!htbp]
+\centering
+\includegraphics[width=\linewidth]{img/intervention_sensitivity.pdf}
+\caption{Conditional-noise sensitivity and annealing on clean calibration. The left panel shows marginal coefficient shifts relative to the zero-noise bootstrap. Each positive dose averages five noise draws. The largest shift is for the Ohmic coefficient ($W_1=0.00438$ at $\alpha=2$). The right panel tracks the best validation score reached by each chain as proposals are evaluated.}
+\label{fig:intervention}
+\end{figure}
+
+Figure~\ref{fig:horizon} shows the calibration-level errors together with
+the clean per-frame forecast profile.
+
+\begin{figure}[!htbp]
+\centering
+\includegraphics[width=\linewidth]{img/forecast_horizon.pdf}
+\caption{The left panel compares ten-frame error against the simulated fields for the five training protocols. The right panel shows clean-calibration error at each forecast time for direct fitting and mixed distillation. Squares mark the curve shared by both distillation variants. Circles mark direct fitting without interventions. Both error axes are logarithmic.}
+\label{fig:horizon}
+\end{figure}
+
+\subsection{Graph selection under a common fit}
+
+\begin{figure}[!htbp]
+\centering
+\includegraphics[width=\linewidth]{img/refit_comparison.pdf}
+\caption{Ten-frame clean-test error before and after the common coefficient fit. Each connector joins the original fit above the row center to the RK4 refit below it. A vertical connector indicates equal errors. Search methods are summarized by their medians over four seeds. All panels use the same logarithmic scale. The fixed Maxwell reference supplies a prescribed structure.}
+\label{fig:refit}
+\end{figure}
+
+UBIC recovered the exact Ohmic form in all four clean searches.
+After the common fit, weak regression and the weak ensemble reached
+the same rounded error as UBIC on clean calibration (Fig.~\ref{fig:refit}).
+With calibration noise alone, both ensembles selected the physical
+structure and achieved 0.727\% after refitting.
+
+With zero penalty, the post-refit medians were 0.546\%, 1.144\% and
+1.144\% in the three conditions. With the penalty they were 0.976\%,
+1.531\% and 1.142\%, respectively. The graphs differed at one, three
+and two of the four paired seeds. On clean data, dropping the penalty
+replaced a diffusion term by $-\sigma\kappa^2 D$ at seed 2228, lowering
+that seed's error from 1.174\% to 0.116\%. The other three clean seeds
+returned the same graphs, so the median of paired changes was zero.
+With calibration noise, paired changes ranged from $-0.779$ to
+$+0.779$ percentage points. The zero-penalty searches evaluated
+37--61 distinct graphs under the same proposal count.
+
+Figure~\ref{fig:validation-noise} compares the selected expressions and
+clean-test errors between the noisy conditions. Each search result is
+paired by seed. Differences after the common refit show the effect of
+structure selection under fixed coefficient-fitting targets. The
+number of distinct evaluations can change as the annealing path changes
+with validation noise. The matched budget for the other rollout searches
+therefore applies within each condition.
+
+Adding validation noise changed one of four selections for penalized
+annealing, UBIC and uniform search, and two of four for DISCOVER.
+Penalized annealing and
+UBIC both added $-\sigma D$ at seed 2026. Their median post-refit test
+errors went from 1.531\% to 1.142\%, even though the median paired
+change was zero because three selections stayed the same. Uniform
+search's median rose from 3.047\% to 4.318\%. Strong regression changed
+its diffusion terms. Weak regression retained its graph.
+Both ensembles retained the physical graph and its post-refit error
+of 0.727\%. Zero-penalty annealing selected the same graph at each seed
+in both noisy conditions.
+
+\begin{figure}[!htbp]
+\centering
+\includegraphics[width=\linewidth]{img/validation_noise_effect.pdf}
+\caption{Effect of adding validation noise at fixed noisy calibration and fixed test data. The left panel shows how often the selected expression graph changed, paired by seed for each search method. Regression methods have one selection per condition. The right panel shows the median paired change in clean-test error after a common RK4 refit, in percentage points. The horizontal lines show the observed range across search seeds.}
+\label{fig:validation-noise}
+\end{figure}
+
+\section{External check using measured cable reflections}
+
+The WISE-CASING data supply voltage traces for short-circuited coaxial
+cables of length 5, 10 and 20 m \cite{wu2018wise}. We define echo time by
+the most negative voltage in the interval $[0.145,1.15]\,\mathrm{\mu s}$.
+The measured times were 0.181, 0.446 and $0.890\,\mathrm{\mu s}$,
+respectively. We fit an affine timing law to the first two lengths
+and reserve the 20 m cable for evaluation (Fig.~\ref{fig:cable}).
+For graph coefficients $a,b$ from clean calibration, the
+homogeneous long-wave speed factor is $\sqrt{ab}$. The prediction
+for length $\ell$ is $t_0+k\ell/\sqrt{ab}$, where
+$t_0=-0.084\,\mathrm{\mu s}$ and $k=0.053\,\mathrm{\mu s/m}$.
+For the CNN the speed factor is estimated from a long-wave phase
+shift over one step. Search methods are summarized by the median of
+their absolute timing errors across search seeds.
+
+\begin{figure}[!htbp]
+\centering
+\includegraphics[width=\linewidth]{img/cable_echo.pdf}
+\caption{The left panels show recorded voltages for the three short-circuited cables on shared scales, with vertical guides at the selected echoes. The right panel shows echo timing against cable length. Stars mark measurements and the circle marks the distilled graph's prediction at 20 m. The dashed line starts at the timing anchors at 5 and 10 m.}
+\label{fig:cable}
+\end{figure}
+
+\begin{figure}[!htbp]
+\centering
+\includegraphics[width=\linewidth]{img/cable_model_errors.pdf}
+\caption{Absolute timing errors on the held-out 20 m cable. The diamond marks the fixed Maxwell reference (86.0 ns). The constant-delay baseline gives 444.0 ns. Both annealing variants, UBIC, DISCOVER and uniform search are summarized by the median absolute error across four seeds.}
+\label{fig:cable-errors}
+\end{figure}
+
+The timing errors of the distilled graph and prescribed Maxwell
+reference differ by about 0.13 ns (Fig.~\ref{fig:cable-errors}). A single
+held-out trace cannot establish a reproducible advantage. Strong
+regression yielded smaller point errors on this trace. This check
+assesses timing transfer through an effective speed. The voltage
+traces do not observe the spatial field trajectories or identify the
+Ohmic branch.
+
+\section{Discussion and conclusions}
+
+Mixed distillation without the sensitivity penalty improved on direct
+fitting under both noisy conditions in the single-seed comparison.
+Across four seeds, dropping the penalty improved median error on clean
+data and with calibration noise alone. Its median effect on the error
+with both splits noisy was small. In that condition the main penalized
+fit recovered an Ohmic branch, whereas the teacher-only protocol lost
+it. Holding noisy calibration targets fixed and using the
+common RK4 refit isolates the effect of these selection changes on
+clean-test error. The validation noise experiment uses one fixed
+realization of noise in each perturbed split. The four search seeds
+vary the optimization path at fixed targets.
+The cable test gave nearly identical errors for the distilled and
+physical models. These results describe one grid, periodic boundaries,
+five simulated media and a ten-frame horizon. The statistical
+response perturbations quantify estimator sensitivity. Causal claims
+about changes in the physical medium would require independent
+interventions and measurements.
+
+\section*{Data and code availability}
+
+The accompanying project contains the trajectory generator, the
+saved arrays and coefficients, the model comparison code, and an
+executed notebook (\path{maxwell_distillation.ipynb}). The numerical
+results are in \path{results/expressions/} and
+\path{results/comparisons/}. Running the notebook also exports the figures
+in this manuscript as vector PDFs to \path{report/img/}. The public measured traces are provided
+by the WISE-CASING repository \cite{wu2018wise}, with file provenance and
+checksums in \path{data/README.md}. The comparison command
+\path{python -m maxwell_distill.compare --refit} repeats the common
+fit on the stored graph selections.
+% Add a stable code/data repository URL before submission.
+
+% Confirm funding, competing interests and author contributions before submission.
+\section*{Declaration of generative AI and AI-assisted technologies in the writing process}
+OpenAI Codex assisted with drafting and LaTeX
+formatting. The accompanying project documents this use in
+\path{AI_USAGE.md}. The plotted values are from the saved numerical
+and measured data.
+% The authors should review this declaration and the complete manuscript.
+
+\bibliographystyle{elsarticle-num}
+\bibliography{references_jcp}
+\end{document}

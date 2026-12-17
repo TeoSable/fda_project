@@ -1,48 +1,123 @@
-# Использование ИИ
+# Use of AI in code development
 
-Codex подготовил модули в `maxwell_distill/`, тесты и описание экспериментов в ноутбуке. Проверены уравнения, структура DAG, сходимость по времени и воспроизводимость. Для чтения локального PDF использован навык `pdf:pdf` и пакет pypdf. Другие навыки генерации артефактов не использовались.
+Codex contributed to the Python modules in `maxwell_distill/`, the tests,
+and the notebook code. Checks covered the equations, DAG structure,
+time-step convergence, reproducibility, and consistency between the plots
+and saved results.
 
-В контекст входили документы «Вычислительный эксперимент» и «Итоговый проект.md», четыре локальные лабораторные работы, статья Грабового и Стрижова и набор осциллограмм LBNL. В ноутбуке указано, какие методы и интерфейсы лабораторных работ использованы.
+The development context included the computational experiment and final
+project instructions, four local lab assignments, the paper by Grabovoy
+and Strijov, and the LBNL voltage traces. The prompts below are English
+translations of the relevant excerpts.
 
-## Задание пользователя
+## Initial assignment
 
-> Перед нами стоит следующая задача: используя результаты лабораторных работ 1-4 (в папках lab1-lab4 соответственно), провести вычислительный эксперимент по дистилляции знаний из нейросетевых моделей в математические, заданные вычислительными графами дифференциальных уравнений.
+> Use the results of lab assignments 1–4, in the corresponding folders, to
+> conduct a computational experiment on distilling neural network models into
+> mathematical models represented by computational graphs of differential
+> equations.
 >
-> Описание требований к лабораторной работе в файле "Вычислительный эксперимент...", конкретно нашей задачи - в файле "Итоговый проект.md".
+> 1. Build a collection of processes governed by Maxwell's equations.
+> 2. Select and train a neural network to forecast those processes from one or
+>    more initial frames.
+> 3. Define a search space of differential equation DAGs with adjustable
+>    coefficients around the Maxwell graph. Use the earlier assignments for
+>    examples, and consider the solver from lab 2 for coefficient fitting.
+> 4. Distil the network with graph search and interventions. Use the loss
+>    from Grabovoy and Strijov's *Probabilistic Interpretation of the
+>    Distillation Problem*.
+> 5. Evaluate distillation using the metrics specified in the assignment.
+> 6. Organize the experiment in a Jupyter notebook and put reusable code in
+>    separate Python files. Document the code and follow PEP 8.
 >
-> Нужно будет:
->
-> 1. Собрать коллекцию процессов, задаваемых уравнениями Максвелла.
-> 2. Выбрать и обучить нейросетевую модель, предсказывающую эти процессы (по начальному кадру или нескольким начальным кадрам).
-> 3. Задать пространство поиска графовых моделей дифференциальных уравнений (DAG) с оптимизируемыми параметрами вокруг вычислительного графа уравнений Максвелла. Примеры того, как в нашей работе определяются вычислительные графы, есть в предыдущих лабораторных работах. Решаем уравнения и подбираем оптимальные значения параметров солвером, кажется, неплохой солвер есть в лабораторной работе 2 (lab2).
-> 4. С помощью алгоритма поиска графов и метода интервенций провести обучение вычислительного дистилляцию знаний нейросетевой модели. Функцию потерь для дистилляции надо взять из статьи Grabovoy A.V., Strijov V.V. Probabilistic Interpretation of the Distillation Problem // Automation and Remote Control, 2022, 83(1) : 123-137.
-> 5. Оценить качество дистилляции метриками, описанными в задаче.
-> 6. Оформить эксперименты в Jupyter-ноутбуке, весь повторно используемый код вынести в отдельные файлы, организовать и задокументировать по PEP-8, чтобы он был максимально человекочитаемым.
->
-> Отчёт/статью пока делать не будем. Сейчас нужно только провести эксперимент. Не скачивай слишком большие наборы данных, максимум 1 ГБ. Комментарии к коду пиши на английском, описания в ноутбуке - на русском. Не останавливайся на одном результате - пробуй разные подходы, пока не получится хороший результат.
+> Limit data downloads to 1 GB, write code comments in English, and try
+> multiple approaches.
 
-Уточнение пользователя:
+## Grammar, interventions, and interactive viewers
 
-> И работай в папке fda_porject
+> Extend the Maxwell grammar so that annealing can rewrite the expressions
+> inside branches as well as toggle the branches. Repeat the experiment and
+> compare it with the original 16 graphs.
 
-Продолжение эксперимента:
+> Visualize the sequence of graphs proposed during annealing for one process.
+> Put the visualization code in separate modules and call it from the
+> notebook.
 
-> Расширь пространство поиска вокруг уравнений Максвелла: пусть отжиг меняет не только набор готовых ветвей, но и структуру выражений внутри них. Повтори эксперимент и сравни результат с текущими 16 графами.
+> Build a similar HTML viewer for a process and its reconstruction by the
+> neural network and the graph model.
 
-Визуализация эксперимента:
+> Visualize the largest graph allowed by the grammar and use different
+> colours for the branches that are added or removed as a unit. Remove the
+> original experiment with the smaller grammar from the code and notebook.
 
-> Визуализируй последовательность графов, генерируемых в процессе отжига, для какого-нибудь одного процесса. Также вынеси весь код для визуализаций в отдельные файлы, как и остальной код, в ноутбуке только запускай его.
+> Make the grammar viewer cover all 1,344 variants. Let readers toggle
+> branches and switch between legal forms to see the DAG update immediately.
 
-> Классная визуализация! Сделай ещё такую же HTML визуализацию для какого-нибудь процесса и его восстановлению нейросетью и графовой моделью.
+> Link to the standalone HTML versions from the notebook.
 
-> Добавь в ноутбук визуализацию всей возможной грамматики графов, а именно: построй самый полный граф, который допустим грамматикой, и разными цветами раскрась разные компоненты, которые можно одновременно удалять или добавлять. Также убери из ноутбука и кода первый эксперимент с примитивной грамматикой, он нам не сильно интересен.
+> Adapt the intervention method from lab 2, where a parameter is perturbed
+> with noise that depends on its conditional distribution.
 
-> Обнови визуализацию, чтобы она отображала именно все варианты из расширенной грамматики (1344 варианта). Сделай ещё интерактивную HTML-визуализацию грамматики: чтобы можно было включать и выключать цветные ветви, переключать допустимые формы внутри каждой и сразу видеть, как меняется DAG.
+The intervention implementation drew on the methods section of
+`lab2/notebooks/lab2_interventions.ipynb` and its residual bootstrap and
+conditional perturbation code. This project implements the procedure for
+field trajectories.
 
-Самостоятельная версия исследования:
+## Method comparisons and common coefficient fitting
 
-> Убери из ноутбука интерактивные визуализации, оставь только ссылки на их HTML-версии. Также перепеши все описания, пользуясь следующими соображениями: это независимое исследование, конечные пользователи которого не будут иметь доступа к предыдущим лабораторным работам. По умолчанию человек, открывший эту работу, будет вне контекста, а это значит, что нужно для него доступно объяснить, что в работе происходит: какая решается задача, что из себя представляют данные, как устроен солвер, метод интервенций, метод поиска графов, как подбиралась модель-учитель, как она делает прогноз... В общем, введи конечного пользователя в курс дела. Также дай нормальную ссылку на работу Грабового и Стрижова, а также нормальные ссылки на используемые данные и любые другие используемые источники.
+| AI-assisted code | Context and checks |
+| --- | --- |
+| `physics.py`, `teacher.py`, `graph.py`, `rewrites.py`, `selection.py`, `interventions.py` | Maxwell's equations, earlier lab graphs, the lab 2 intervention method, and Eq. (18) of Grabovoy and Strijov. Unit tests cover physical and structural properties. |
+| `compare.py`, `discover.py`, `ubic.py`, `regression.py`, `ensemble_sindy.py` | The UBIC, DISCOVER, PDE-FIND, Weak SINDy, and Ensemble-SINDy papers informed the comparison. Candidate pools and search budgets were checked, and selected structures received a common coefficient fit. |
+| `notebook_views.py`, the HTML viewers, `sensor.py`, and notebook code | The inputs are saved simulations, trajectory archives, and WISE-CASING voltage traces. The notebook calls plotting functions from Python modules. The HTML viewers run independently. |
 
-Перенос метода интервенций изучен по разделу «Методы эксперимента» в `lab2/notebooks/lab2_interventions.ipynb` и соответствующей реализации остаточного бутстрепа и условного шума. Проект включает самостоятельную реализацию для траекторий полей.
+> Give the measurements on the cable length versus echo time plot distinct
+> markers, such as stars, so they can be distinguished from predictions.
+> Break up long sections of code with blank lines and add docstrings.
 
-> Измени метод интервенций - возьми его из лабораторной работы 2. Там используется зашумление параметра с учётом его условного распределения.
+> Find methods from the research literature to use as comparators, including
+> newer methods.
+
+> Compare against UBIC and DISCOVER. Give UBIC the same graphs and give
+> DISCOVER the same grammar, objective, and budget as annealing. Run the
+> comparisons on clean and noisy data and add the results to the notebook.
+
+> Add more comparators, including Ensemble-SINDy.
+
+> Refit all selected graphs with the same RK4 procedure on the same
+> calibration data so that we can compare graph selection quality. Show
+> errors before and after refitting and replace oversized notebook tables
+> with plots where appropriate.
+
+> Organize the notebook so that the experiments follow a readable sequence.
+> Add docstrings and clean up the style of the new code. Format the code
+> according to the assignment requirements.
+
+## Visualization code
+
+Codex translated the interfaces of the three standalone HTML viewers,
+including labels, dynamic messages, and accessibility descriptions.
+Playback, navigation, branch selection, and grid-cell selection were checked.
+
+> Translate the interactive HTML visualizations linked from the notebook
+> into English. Translate the labels, controls, and tooltips and preserve
+> interactivity.
+
+In `notebook_views.py`, Codex configured DejaVu Serif, label and marker sizes,
+plot layouts, and PDF export. Checks covered notebook execution and collisions
+between plot labels.
+
+> Adjust the plot layout so that elements do not overlap. Review the code
+> again, clean it up, and document anything that still needs documentation.
+
+Codex added independent validation-target noise and checkpoint reuse for a
+paired comparison at fixed calibration targets. A regression test checks
+that calibration frames, teacher forecasts and clean test frames match.
+
+> Replace the different-seed replication with a run that perturbs both
+> calibration and validation and keeps the test clean. Compare the selected
+> graphs and test errors against the run with clean validation.
+
+Codex added a paired 50/50 annealing control that disables the sensitivity
+penalty and uses the same seeds. The comparison records its search budget,
+selected graph, and errors before and after the shared RK4 fit.

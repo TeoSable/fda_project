@@ -27,7 +27,11 @@ def scalar_operation(operator, *args):
 
 
 def compile_residuals(residuals, parameters):
-    """Compile scalar equations, sharing subexpressions and ordering leaves."""
+    """Compile scalar residuals into the serialized expression DAG.
+
+    The returned nodes are in dependency order. Equal expression tuples use
+    the same node, and each residual equation has its own output node.
+    """
     operations = []
     computed = {}
     used = set()
@@ -38,9 +42,11 @@ def compile_residuals(residuals, parameters):
     }
 
     def node(name, operator, args):
+        """Create a scalar node whose arguments are dependency IDs."""
         return {"id": name, "op": operator, "kind": "scalar", "args": args}
 
     def visit(expression):
+        """Resolve a leaf or intern an operation after visiting its inputs."""
         if isinstance(expression, str):
             if expression not in leaves:
                 raise ValueError(f"Unknown input {expression}")
@@ -78,13 +84,16 @@ def make_dag(terms):
     parameters = parameter_names(terms)
     op = scalar_operation
     forms = {branch_name(term): term.partition(":")[2] for term in terms}
-    q = "inverse_epsilon"
+    kappa = "inverse_epsilon"
     ampere_form = forms.get("ampere")
-    curl_h = op("sub", weight_at("dx", "Hy", q, ampere_form, op),
-                weight_at("dy", "Hx", q, ampere_form, op))
+    curl_h = op(
+        "sub",
+        weight_at("dx", "Hy", kappa, ampere_form, op),
+        weight_at("dy", "Hx", kappa, ampere_form, op),
+    )
     if ampere_form == "outside":
         # Factor the common material weight out of the two derivatives.
-        curl_h = op("mul", q, op("sub", op("dx", "Hy"), op("dy", "Hx")))
+        curl_h = op("mul", kappa, op("sub", op("dx", "Hy"), op("dy", "Hx")))
 
     rhs = [
         op("mul", "ampere", curl_h),
@@ -107,9 +116,9 @@ def make_dag(terms):
 
 def branch_expressions(name, form, op):
     """Build optional terms from typed subtrees and the local rewrite rules."""
-    q = "inverse_epsilon"
+    kappa = "inverse_epsilon"
     if name == "dielectric":
-        medium = op("square", q) if form.endswith("square") else q
+        medium = op("square", kappa) if form.endswith("square") else kappa
         contrast = op("sub", medium, "one")
         placement = form.removesuffix("-square")
         derivatives = []
@@ -125,12 +134,12 @@ def branch_expressions(name, form, op):
             derivatives.append(derivative)
         return ((1, op("neg", derivatives[0])), (2, derivatives[1]))
     if name == "ohmic":
-        medium = op("square", q) if form == "square" else q
+        medium = op("square", kappa) if form == "square" else kappa
         field = "D" if form == "unweighted" else op("mul", medium, "D")
         return ((0, op("neg", op("mul", "sigma", field))),)
     indices = (0,) if name == "diffusion_d" else (1, 2)
     return tuple(
-        (index, weight_at("lap", FIELDS[index], q, form, op))
+        (index, weight_at("lap", FIELDS[index], kappa, form, op))
         for index in indices
     )
 
@@ -162,6 +171,7 @@ def compile_rhs(terms):
     ]
 
     def evaluate(state, material, coefficients):
+        """Evaluate the three time derivatives from the current field state."""
         values = dict(zip(FIELDS, np.moveaxis(state, 1, 0)))
         values.update(
             zip(("inverse_epsilon", "sigma"), np.moveaxis(material, 1, 0))

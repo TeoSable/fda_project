@@ -16,7 +16,7 @@ TEMPLATE = Path(__file__).with_name("annealing_explorer.html")
 STARTS = (OPTIONAL, ())
 EQUATIONS = ("D", "Hₓ", "Hᵧ")
 LABELS = {
-    "inverse_epsilon": "q", "sigma": "σ", "Hx": "Hₓ", "Hy": "Hᵧ",
+    "inverse_epsilon": "κ", "sigma": "σ", "Hx": "Hₓ", "Hy": "Hᵧ",
     "D_t": "∂t D", "Hx_t": "∂t Hₓ", "Hy_t": "∂t Hᵧ",
     "ampere": "a", "faraday": "b", "dielectric": "cε", "ohmic": "cσ",
     "diffusion_d": "νD", "diffusion_h": "νH",
@@ -123,7 +123,7 @@ def dag_svg(graph, other=None, palette=None):
     svg = [
         f'<svg xmlns="http://www.w3.org/2000/svg" width="100%" '
         f'viewBox="0 0 {graph["width"]} {graph["height"]}" role="img" '
-        'aria-label="Узлы и рёбра вычислительного графа">',
+        'aria-label="Computational graph nodes and edges">',
         '<style>'
         '.mw-edge {stroke:#93a9ba;fill:none}'
         '.mw-edge polygon {fill:#93a9ba}'
@@ -203,6 +203,7 @@ def prepare_trace(root, chain=1, family="conductive"):
     states = {}
 
     def register(terms):
+        """Forecast and lay out each distinct graph on its first appearance."""
         terms = tuple(terms)
         if terms not in states:
             key = str(len(states))
@@ -245,6 +246,7 @@ def explorer_html(data):
 
 
 def main():
+    """Parse viewer options and write the standalone replay HTML."""
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--results", type=Path, default=Path("results"))
     parser.add_argument("--chain", type=int, choices=(0, 1), default=1)

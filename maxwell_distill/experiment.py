@@ -13,7 +13,7 @@ from .physics import FAMILIES, make_collection, reference
 from .rewrites import EXPRESSION_GRAPHS
 from .selection import anneal, assess, fit_rollout
 from .sensor import evaluate_sensor
-from .teacher import train_teacher
+from .teacher import Teacher, train_teacher
 
 DISTILLED_INTERVENTIONAL = "distilled_interventional"
 
@@ -31,6 +31,7 @@ class Config:
     test: int = 12
     seed: int = 2026
     calibration_noise: float = 0
+    validation_noise: float = 0
 
 
 def relative_errors(reference_values, prediction):
@@ -74,6 +75,19 @@ def perturb_labels(data, scale, seed):
     noise = rng.normal(0, scale / 2, size=data.future.shape)
     future = (data.future * (1 + gain) + noise).astype(np.float32)
     return replace(data, future=future)
+
+
+def student_splits(calibration, validation, config):
+    """Apply independent target noise after the teacher has been selected."""
+    if config.calibration_noise:
+        calibration = perturb_labels(
+            calibration, config.calibration_noise, config.seed + 4
+        )
+    if config.validation_noise:
+        validation = perturb_labels(
+            validation, config.validation_noise, config.seed + 6
+        )
+    return calibration, validation
 
 
 def paired_interval(first, second, family, seed):
@@ -128,7 +142,8 @@ def select_teacher(train, validation, config):
         prediction = model.predict(
             validation.initial, validation.material, config.frames
         )
-        errors[name] = float(relative_errors(validation.future, prediction).mean())
+        validation_errors = relative_errors(validation.future, prediction)
+        errors[name] = float(validation_errors.mean())
 
     cnn_names = (name for name in teachers if name.startswith("cnn"))
     selected = min(cnn_names, key=errors.get)
@@ -148,8 +163,11 @@ def candidate_evaluator(config, calibration, validation, proxy_cal, proxy_val,
     candidates = {}
 
     def evaluate(terms):
+        """Return the cached fit and diagnostics for one graph structure."""
         if terms not in candidates:
-            coefficients = fit_rollout(terms, calibration, proxy_cal, trust, dt)
+            coefficients = fit_rollout(
+                terms, calibration, proxy_cal, trust, dt
+            )
             intervention = probe.assess(
                 terms, coefficients, calibration, target, dt
             )
@@ -171,6 +189,7 @@ def search_graphs(evaluate, seed, trust, weight):
     visited = sorted(set().union(*(restart[2] for restart in restarts)))
 
     def objective(terms):
+        """Score a visited graph at the intervention weight of this search."""
         return evaluate(terms).score(weight)
 
     best = min(visited, key=objective)
@@ -196,13 +215,14 @@ def search_graphs(evaluate, seed, trust, weight):
 def fit_graph_models(teacher, calibration, validation, config):
     """Set up the physics baselines and search each student protocol."""
     frames = config.frames
-    proxy_cal = teacher.predict(calibration.initial, calibration.material, frames)
-    proxy_val = teacher.predict(validation.initial, validation.material, frames)
+    proxy_cal = teacher.predict(
+        calibration.initial, calibration.material, frames
+    )
+    proxy_val = teacher.predict(
+        validation.initial, validation.material, frames
+    )
 
-    if config.calibration_noise:
-        calibration = perturb_labels(
-            calibration, config.calibration_noise, config.seed + 4
-        )
+    calibration, validation = student_splits(calibration, validation, config)
 
     models = {
         "vacuum_maxwell": {
@@ -281,7 +301,8 @@ def student_intervals(models, test, seed):
     distilled = models[DISTILLED_INTERVENTIONAL]["test"]["per_trajectory"]
     return {
         name: paired_interval(
-            distilled, models[name]["test"]["per_trajectory"], test.family, seed
+            distilled, models[name]["test"]["per_trajectory"],
+            test.family, seed,
         )
         for name in ("supervised", "supervised_interventional", "distilled")
     }
@@ -302,7 +323,34 @@ def save_results(output, summary, fields, teachers):
     np.savez_compressed(output / "teachers.npz", **weights)
 
 
-def run(output, config=Config(), save_collection=False):
+def load_teacher_weights(path, names):
+    """Reconstruct the requested teachers from a saved NumPy archive."""
+    with np.load(path, allow_pickle=False) as weights:
+        return {
+            name: Teacher(
+                int(weights[f"{name}_radius"]),
+                bool(weights[f"{name}_conditioned"]),
+                weights[f"{name}_hidden"],
+                weights[f"{name}_coefficients"],
+            )
+            for name in names
+        }
+
+
+def restore_teachers(folder, config):
+    """Reuse the saved teacher candidates and clean model selection."""
+    summary = json.loads((folder / "summary.json").read_text(encoding="utf-8"))
+    saved = Config(**summary["config"])
+    if replace(saved, calibration_noise=config.calibration_noise,
+               validation_noise=config.validation_noise) != config:
+        raise ValueError("The teacher source must use the same clean splits")
+
+    validation = summary["teacher_validation"]
+    teachers = load_teacher_weights(folder / "teachers.npz", validation)
+    return teachers, summary["selected_teacher"], validation
+
+
+def run(output, config=Config(), save_collection=False, teacher_source=None):
     """Prepare data, fit models, evaluate the test split and save results."""
     output = Path(output)
     output.mkdir(parents=True, exist_ok=True)
@@ -313,9 +361,14 @@ def run(output, config=Config(), save_collection=False):
     if save_collection:
         export_collection(output / "collection.npz", splits)
 
-    teachers, teacher_name, teacher_validation = select_teacher(
-        train, validation, config
-    )
+    if teacher_source is None:
+        teachers, teacher_name, teacher_validation = select_teacher(
+            train, validation, config
+        )
+    else:
+        teachers, teacher_name, teacher_validation = restore_teachers(
+            Path(teacher_source), config
+        )
     teacher = teachers[teacher_name]
     models = fit_graph_models(teacher, calibration, validation, config)
 
@@ -333,7 +386,9 @@ def run(output, config=Config(), save_collection=False):
         "search_space_size": len(EXPRESSION_GRAPHS),
         "intervention_levels": LEVELS,
         "paired_difference_ci": student_intervals(models, test, config.seed),
-        "time_refinement": float(relative_errors(test.future, converged).mean()),
+        "time_refinement": float(
+            relative_errors(test.future, converged).mean()
+        ),
         "sensor_check": evaluate_sensor(models, teacher, dt, config.grid),
     }
     save_results(output, summary, fields, teachers)
@@ -341,19 +396,27 @@ def run(output, config=Config(), save_collection=False):
 
 
 def main():
+    """Read the experiment configuration and run it from the command line."""
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--output", type=Path,
                         default=Path("results/expressions"))
     parser.add_argument("--seed", type=int, default=Config.seed)
     parser.add_argument("--calibration-noise", type=float, default=0)
+    parser.add_argument("--validation-noise", type=float, default=0)
+    parser.add_argument("--teacher-from", type=Path,
+                        help="reuse the teacher from a matching saved run")
     parser.add_argument("--save-collection", action="store_true")
     options = parser.parse_args()
     if options.calibration_noise < 0:
         parser.error("--calibration-noise must be nonnegative")
+    if options.validation_noise < 0:
+        parser.error("--validation-noise must be nonnegative")
     config = Config(
         seed=options.seed, calibration_noise=options.calibration_noise,
+        validation_noise=options.validation_noise,
     )
-    run(options.output, config, save_collection=options.save_collection)
+    run(options.output, config, save_collection=options.save_collection,
+        teacher_source=options.teacher_from)
 
 
 if __name__ == "__main__":
