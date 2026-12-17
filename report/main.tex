@@ -33,20 +33,7 @@
 \affiliation[mipt]{organization={Moscow Institute of Physics and Technology},city={Moscow},country={Russia}}
 
 \begin{abstract}
-We study whether a frozen convolutional forecast of electromagnetic fields can
-be distilled into a system of differential equations. A grammar around the
-two-dimensional Maxwell equations defines 1344 computational graphs.
-Simulated annealing selects the structure and damped Gauss--Newton fits the
-coefficients of a ten-frame RK4 forecast. We compare nine selection
-methods under clean targets, noisy calibration targets, and noisy
-calibration and validation targets, with a shared clean test set.
-Across four paired seeds, omitting the sensitivity penalty lowered the
-median test error from 0.976\% to 0.546\% on clean data and from 1.531\%
-to 1.144\% with noisy calibration and clean validation. With both splits
-noisy, both variants yielded about 1.14\%. A common RK4 refit compares
-the selected structures at the same calibration targets. On a held-out
-coaxial cable trace, the distilled and physical models had echo-time
-errors of about 86 ns.
+This study investigates knowledge distillation from neural networks to physics-informed models, specifically, for electromagnetic processes. To perform such distillation, we define an extensive search space of physics-informed computational graphs (DAGs) and investigate several methods of graph selection in this search space. Our proposed method uses simulated annealing for graph selection and a damped Gauss-Newton solver to approximate the parameters of the DAG. We also use an intervention-based selection criterion to penalize sensitive nodes of the DAG. We compare the proposed method with several other DAG selection methods and find out that it performs on par with more sophisticated methods, though the intervention sensitivity criterion worsens the final selection in some cases. We also find out that quality varies substantially for different DAG parameters, regardless of the selected structure. The proposed method offers an advantage over straight-forward graph construction when working with noisy data.
 \end{abstract}
 
 \begin{keyword}
